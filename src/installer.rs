@@ -794,7 +794,7 @@ fn detected(client: Client) -> bool {
     let Ok(path) = config_path(client) else {
         return false;
     };
-    if path.exists()
+    path.exists()
         || match client {
             Client::Codex => home.join(".codex").exists() || command_exists("codex"),
             Client::Claude => home.join(".claude").exists() || command_exists("claude"),
@@ -811,10 +811,6 @@ fn detected(client: Client) -> bool {
                 home.join(".config/opencode").exists() || command_exists("opencode")
             }
         }
-    {
-        return true;
-    }
-    false
 }
 
 fn command_exists(command: &str) -> bool {

@@ -64,3 +64,8 @@ strip = "debuginfo"
 name = "fukidashi-editor"
 path = "src/bin/editor_main.rs"
 required-features = ["editor"]
+
+[[bin]]
+name = "fukidashi-desktop"
+path = "src/bin/desktop_main.rs"
+required-features = ["editor"]

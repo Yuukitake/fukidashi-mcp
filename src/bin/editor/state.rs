@@ -82,6 +82,7 @@ pub struct BubbleView {
     pub id: String,
     pub bbox: Option<Rect>,
     pub translation: String,
+    pub source_ocr: Option<String>,
     pub text_color: Option<String>,
     pub font_size: Option<f32>,
     pub padding: Option<f32>,
@@ -90,6 +91,15 @@ pub struct BubbleView {
     pub problem: bool,
     pub preserve_source: bool,
     pub render_dirty: bool,
+}
+
+fn source_ocr_for_display(bubble: &serde_json::Value) -> Option<String> {
+    ["source_text", "source_ocr", "original_text"]
+        .iter()
+        .filter_map(|key| bubble.get(*key).and_then(|value| value.as_str()))
+        .map(str::trim)
+        .find(|text| !text.is_empty())
+        .map(str::to_owned)
 }
 
 /// Read-only view of a review issue rectangle. Issues are review metadata and
@@ -198,6 +208,7 @@ impl EditorState {
                             .and_then(|v| v.as_str())
                             .unwrap_or_default()
                             .to_owned(),
+                        source_ocr: source_ocr_for_display(b),
                         text_color: b
                             .get("text_color")
                             .and_then(|v| v.as_str())
@@ -1210,5 +1221,60 @@ mod tests {
             "operator_deleted"
         );
         assert_eq!(state.value["pages"][0]["render_dirty"], true);
+    }
+
+    #[test]
+    fn bubble_source_ocr_falls_back_across_source_fields() {
+        let state = EditorState {
+            value: serde_json::json!({
+                "pages": [{"bubbles": [{
+                    "translation": "translated text",
+                    "source_text": "  ",
+                    "source_ocr": " OCR fallback "
+                }, {
+                    "translation": "translated text",
+                    "source_text": "",
+                    "source_ocr": null,
+                    "original_text": "Original fallback"
+                }, {
+                    "translation": "translated text",
+                    "source_text": "Preferred source text",
+                    "source_ocr": "Lower-priority OCR"
+                }]}]
+            }),
+            job_dir: PathBuf::from("."),
+            image_path: PathBuf::from("image.png"),
+        };
+        let pages = state.pages();
+        assert_eq!(
+            pages[0].bubbles[0].source_ocr.as_deref(),
+            Some("OCR fallback")
+        );
+        assert_eq!(
+            pages[0].bubbles[1].source_ocr.as_deref(),
+            Some("Original fallback")
+        );
+        assert_eq!(
+            pages[0].bubbles[2].source_ocr.as_deref(),
+            Some("Preferred source text")
+        );
+    }
+
+    #[test]
+    fn missing_bubble_source_ocr_does_not_fall_back_to_translation() {
+        let state = EditorState {
+            value: serde_json::json!({
+                "pages": [{"bubbles": [{
+                    "translation": "translated text",
+                    "source_text": " ",
+                    "source_ocr": null,
+                    "original_text": ""
+                }]}]
+            }),
+            job_dir: PathBuf::from("."),
+            image_path: PathBuf::from("image.png"),
+        };
+        let pages = state.pages();
+        assert_eq!(pages[0].bubbles[0].source_ocr, None);
     }
 }

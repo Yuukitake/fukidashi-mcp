@@ -61,10 +61,9 @@ fn main() {
         panic!("failed to embed the Fukidashi Editor icon resource");
     }
 
-    println!(
-        "cargo:rustc-link-arg-bin=fukidashi-editor={}",
-        resource.display()
-    );
+    for binary in ["fukidashi-editor", "fukidashi-desktop"] {
+        println!("cargo:rustc-link-arg-bin={binary}={}", resource.display());
+    }
 }
 
 fn resource_compiler(target_env: &str, target_arch: &str) -> Option<PathBuf> {

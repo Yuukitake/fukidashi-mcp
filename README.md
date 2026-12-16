@@ -285,6 +285,14 @@ When chapter processing completes, Fukidashi triggers the native **Fukidashi Edi
 * **Translator Feedback**: Flag missing dialogue or request fixes from the editor, then return that review feedback to the translation agent.
 * **Approve & Export**: Approve the reviewed chapter; the MCP export supports ZIP, EPUB, or standalone HTML (`html_monolith`).
 
+### Standalone manual workflow
+
+`fukidashi-desktop` is the independent desktop app for manual projects. `fukidashi-editor` is launched by the MCP pipeline after an agent has prepared translations and typesetting; the desktop app does not connect to an MCP client or translate text automatically. Put source images in a folder, then open that folder to import them as a project, or select an existing project folder containing `project.json`. Approving a standalone project exports a ZIP archive. The project folder argument is optional; without it, the app opens a folder picker:
+
+```text
+fukidashi-desktop [PROJECT_OR_IMAGE_FOLDER]
+```
+
 ---
 
 <details>

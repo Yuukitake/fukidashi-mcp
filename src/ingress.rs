@@ -1453,7 +1453,8 @@ fn is_loopback_host(host: &str) -> bool {
         || host == "::1"
 }
 
-fn natural_cmp(left: &str, right: &str) -> Ordering {
+/// Compare page names in case-insensitive natural order, with numeric runs compared by value.
+pub fn natural_cmp(left: &str, right: &str) -> Ordering {
     let left = left.to_ascii_lowercase();
     let right = right.to_ascii_lowercase();
     let (mut li, mut ri) = (0, 0);

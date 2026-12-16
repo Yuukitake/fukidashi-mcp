@@ -94,21 +94,29 @@ impl EditorApp {
 
                     ui.separator();
 
-                    // Missing-dialogue flags and bubble editor.
-                    if self.canvas.draw_issue_mode {
-                        ui.colored_label(
-                            Color32::from_rgb(255, 180, 50),
-                            "Release to mark it, then review and press Send request.",
-                        );
-                        if ui.button("Cancel missing-dialogue flag").clicked() {
-                            self.cancel_missing_dialogue_flag();
+                    // Missing-dialogue review controls are only available in the MCP-connected editor.
+                    if !crate::STANDALONE {
+                        if self.canvas.draw_issue_mode {
+                            ui.colored_label(
+                                Color32::from_rgb(255, 180, 50),
+                                "Release to mark it, then review and press Send request.",
+                            );
+                            if ui.button("Cancel missing-dialogue flag").clicked() {
+                                self.cancel_missing_dialogue_flag();
+                            }
+                        } else if ui.button("Flag missing dialogue…").clicked() {
+                            self.begin_missing_dialogue_flag();
                         }
-                    } else if ui.button("Flag missing dialogue…").clicked() {
-                        self.begin_missing_dialogue_flag();
                     }
                     ui.separator();
-                    if let Some(issue_index) = self.canvas.selected_issue {
-                        self.issue_inspector(ui, self.current_page, issue_index);
+                    if !crate::STANDALONE {
+                        if let Some(issue_index) = self.canvas.selected_issue {
+                            self.issue_inspector(ui, self.current_page, issue_index);
+                        } else if let Some((pi, bi)) = self.canvas.selected {
+                            self.bubble_inspector(ui, pi, bi);
+                        } else {
+                            ui.label("Click a bubble on the canvas to edit it.");
+                        }
                     } else if let Some((pi, bi)) = self.canvas.selected {
                         self.bubble_inspector(ui, pi, bi);
                     } else {
@@ -204,6 +212,14 @@ impl EditorApp {
         }
         ui.separator();
 
+        ui.label("Source OCR");
+        if let Some(source_ocr) = bubble.source_ocr.as_deref() {
+            ui.add(egui::Label::new(source_ocr).selectable(true).wrap());
+        } else {
+            ui.weak("No source OCR available.");
+        }
+        ui.separator();
+
         // Translation.
         let mut translation = bubble.translation.clone();
         ui.label("Translation");
@@ -234,31 +250,33 @@ impl EditorApp {
             }
         });
 
-        // Keep translation QA separate from editing the text: this marker is
-        // persisted on the bubble and sent back through the MCP review loop.
-        ui.horizontal(|ui| {
-            let label = if bubble.retranslate_requested {
-                "Clear re-translation flag"
-            } else {
-                "Flag for re-translation"
-            };
-            if ui.button(label).clicked() {
-                if let Some(state) = self.state.as_mut() {
-                    state.set_bubble_retranslate_requested(
-                        page_index,
-                        bubble_index,
-                        !bubble.retranslate_requested,
-                    );
+        if !crate::STANDALONE {
+            // Keep translation QA separate from editing the text: this marker is
+            // persisted on the bubble and sent back through the MCP review loop.
+            ui.horizontal(|ui| {
+                let label = if bubble.retranslate_requested {
+                    "Clear re-translation flag"
+                } else {
+                    "Flag for re-translation"
+                };
+                if ui.button(label).clicked() {
+                    if let Some(state) = self.state.as_mut() {
+                        state.set_bubble_retranslate_requested(
+                            page_index,
+                            bubble_index,
+                            !bubble.retranslate_requested,
+                        );
+                    }
+                    self.schedule_save();
                 }
-                self.schedule_save();
-            }
-            if bubble.retranslate_requested {
-                ui.colored_label(Color32::from_rgb(255, 180, 50), "Needs new translation");
-                if ui.button("Send request").clicked() {
-                    self.request_fixes();
+                if bubble.retranslate_requested {
+                    ui.colored_label(Color32::from_rgb(255, 180, 50), "Needs new translation");
+                    if ui.button("Send request").clicked() {
+                        self.request_fixes();
+                    }
                 }
-            }
-        });
+            });
+        }
 
         ui.separator();
 

@@ -492,7 +492,7 @@ impl EditorApp {
         self.gallery_scroll_target = Some(next);
     }
 
-    fn load_texture_for(&mut self, path: &PathBuf, key: &str) -> TextureHandle {
+    fn load_texture_for(&mut self, path: &Path, key: &str) -> TextureHandle {
         let expected = format!("page-{key}");
         if self
             .page_textures
@@ -508,7 +508,7 @@ impl EditorApp {
         self.page_textures.get(self.current_page).unwrap()
     }
 
-    fn load_image_texture(&self, path: &PathBuf, name: &str) -> TextureHandle {
+    fn load_image_texture(&self, path: &Path, name: &str) -> TextureHandle {
         let ctx = self.ctx();
         match fukidashi_mcp::domain::open_image_guessed(path).map(|img| img.to_rgba8()) {
             Ok(rgba) => {
@@ -540,7 +540,7 @@ impl EditorApp {
         Some(tex)
     }
 
-    fn load_thumbnail_texture(&self, path: &PathBuf, name: &str) -> TextureHandle {
+    fn load_thumbnail_texture(&self, path: &Path, name: &str) -> TextureHandle {
         let ctx = self.ctx();
         match fukidashi_mcp::domain::open_image_guessed(path) {
             Ok(image) => {
@@ -3811,56 +3811,58 @@ impl eframe::App for EditorApp {
                 ui.separator();
 
                 let operation_active = self.operation.is_some();
-                if self.canvas.draw_issue_mode {
-                    if ui
+                if !crate::STANDALONE {
+                    if self.canvas.draw_issue_mode {
+                        if ui
+                            .add_enabled(
+                                !operation_active,
+                                egui::Button::new("Cancel missing-dialogue flag"),
+                            )
+                            .clicked()
+                        {
+                            self.cancel_missing_dialogue_flag();
+                        }
+                    } else if ui
                         .add_enabled(
                             !operation_active,
-                            egui::Button::new("Cancel missing-dialogue flag"),
+                            egui::Button::new("Flag missing dialogue"),
+                        )
+                        .on_hover_text(
+                            "Drag a rectangle around the missing balloon text, then review and send it",
                         )
                         .clicked()
                     {
-                        self.cancel_missing_dialogue_flag();
+                        self.begin_missing_dialogue_flag();
                     }
-                } else if ui
-                    .add_enabled(
-                        !operation_active,
-                        egui::Button::new("Flag missing dialogue"),
-                    )
-                    .on_hover_text(
-                        "Drag a rectangle around the missing balloon text, then review and send it",
-                    )
-                    .clicked()
-                {
-                    self.begin_missing_dialogue_flag();
-                }
-                if self.canvas.draw_issue_mode {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(255, 180, 50),
-                        "Drag over missing dialogue, then review the flag and send",
-                    );
-                }
-                let has_retranslation_requests = self
-                    .state
-                    .as_ref()
-                    .is_some_and(|state| !state.retranslation_requests().is_empty());
-                let has_review_feedback = self
-                    .state
-                    .as_ref()
-                    .is_some_and(|state| !native_review_feedback(&state.value).is_empty());
-                if has_review_feedback
-                    && ui
-                        .add_enabled(
-                            !operation_active,
-                            egui::Button::new(if has_retranslation_requests {
-                                "↻ Send request"
-                            } else {
-                                "Send request"
-                            }),
-                        )
-                        .on_hover_text("Save this review feedback and return it to the translator")
-                        .clicked()
-                {
-                    self.request_fixes();
+                    if self.canvas.draw_issue_mode {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(255, 180, 50),
+                            "Drag over missing dialogue, then review the flag and send",
+                        );
+                    }
+                    let has_retranslation_requests = self
+                        .state
+                        .as_ref()
+                        .is_some_and(|state| !state.retranslation_requests().is_empty());
+                    let has_review_feedback = self
+                        .state
+                        .as_ref()
+                        .is_some_and(|state| !native_review_feedback(&state.value).is_empty());
+                    if has_review_feedback
+                        && ui
+                            .add_enabled(
+                                !operation_active,
+                                egui::Button::new(if has_retranslation_requests {
+                                    "↻ Send request"
+                                } else {
+                                    "Send request"
+                                }),
+                            )
+                            .on_hover_text("Save this review feedback and return it to the translator")
+                            .clicked()
+                    {
+                        self.request_fixes();
+                    }
                 }
                 if ui
                     .add_enabled(!operation_active, egui::Button::new("Approve & Export"))
