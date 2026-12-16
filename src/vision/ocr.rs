@@ -307,13 +307,13 @@ impl OcrEngine {
                 path: image_path.to_path_buf(),
             });
         }
-        let (width, height) = image::image_dimensions(image_path)?;
+        let (width, height) = crate::domain::image_dimensions_guessed(image_path)?;
         if u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
             return Err(FukidashiError::ResourceLimit(
                 "image exceeds OCR pixel limit".into(),
             ));
         }
-        let image = image::open(image_path)?.to_rgb8();
+        let image = crate::domain::open_image_guessed(image_path)?.to_rgb8();
         let pipeline = self.pipeline.get_or_insert_with(Pipeline::default);
         let policy = SESSION_POLICY_OVERRIDE.with(Cell::get).unwrap_or_else(|| {
             if config.prefer_gpu() {
@@ -345,7 +345,7 @@ impl OcrEngine {
                 path: image_path.to_path_buf(),
             });
         }
-        let source = image::open(image_path)?.to_rgb8();
+        let source = crate::domain::open_image_guessed(image_path)?.to_rgb8();
         let thumbnail = DynamicImage::ImageRgb8(source)
             .resize(1280, 1280, FilterType::Triangle)
             .to_rgb8();
@@ -448,7 +448,7 @@ impl OcrEngine {
                 path: image_path.to_path_buf(),
             });
         }
-        let original = image::open(image_path)?.to_rgb8();
+        let original = crate::domain::open_image_guessed(image_path)?.to_rgb8();
         crate::vision::inpaint::image_pixel_limit(original.width(), original.height())?;
         let mask = if let Some(path) = mask_path {
             if !path.is_file() {
@@ -456,7 +456,7 @@ impl OcrEngine {
                     path: path.to_path_buf(),
                 });
             }
-            let mask = image::open(path)?.to_luma8();
+            let mask = crate::domain::open_image_guessed(path)?.to_luma8();
             crate::vision::inpaint::validate_mask(&mask, original.width(), original.height())?;
             crate::vision::inpaint::validate_stroke_mask(&mask)?;
             crate::vision::inpaint::dilate_mask(&mask, dilation)?
@@ -523,7 +523,7 @@ impl OcrEngine {
                 path: image_path.to_path_buf(),
             });
         }
-        let original = image::open(image_path)?.to_rgb8();
+        let original = crate::domain::open_image_guessed(image_path)?.to_rgb8();
         crate::vision::inpaint::image_pixel_limit(original.width(), original.height())?;
         let mask = if let Some(path) = mask_path {
             if !path.is_file() {
@@ -531,7 +531,7 @@ impl OcrEngine {
                     path: path.to_path_buf(),
                 });
             }
-            let mask = image::open(path)?.to_luma8();
+            let mask = crate::domain::open_image_guessed(path)?.to_luma8();
             crate::vision::inpaint::validate_mask(&mask, original.width(), original.height())?;
             crate::vision::inpaint::validate_stroke_mask(&mask)?;
             crate::vision::inpaint::dilate_mask(&mask, dilation)?
@@ -627,7 +627,7 @@ impl OcrEngine {
                 "geometry cleaning requires text regions".into(),
             ));
         }
-        let original = image::open(image_path)?.to_rgb8();
+        let original = crate::domain::open_image_guessed(image_path)?.to_rgb8();
         crate::vision::inpaint::image_pixel_limit(original.width(), original.height())?;
         let mask = crate::vision::inpaint::adaptive_mask_from_text_regions(
             original.width(),
@@ -1271,7 +1271,7 @@ fn session_builder(
 ) -> Result<ort::session::builder::SessionBuilder> {
     let mut b = ort::session::Session::builder().map_err(ort_error)?;
     b = b
-        .with_intra_threads(4)
+        .with_intra_threads(config.ort_intra_threads())
         .map_err(ort_error)?
         .with_inter_threads(1)
         .map_err(ort_error)?

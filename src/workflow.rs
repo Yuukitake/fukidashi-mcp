@@ -1708,7 +1708,8 @@ impl Workflow {
     ) -> Result<(PathBuf, PathBuf, serde_json::Value)> {
         let source = canonical_path(source)
             .with_context(|| format!("resolve source image {}", source.display()))?;
-        let source_image = image::open(&source).context("decode source image for validation")?;
+        let source_image = crate::domain::open_image_guessed(&source)
+            .context("decode source image for validation")?;
         if source_image.dimensions() != cleaned.dimensions()
             || mask.dimensions() != cleaned.dimensions()
         {
@@ -1848,7 +1849,8 @@ impl Workflow {
     ) -> Result<(PathBuf, PathBuf, serde_json::Value)> {
         let source = canonical_path(source)
             .with_context(|| format!("resolve source image {}", source.display()))?;
-        let source_image = image::open(&source).context("decode source image for pass-through")?;
+        let source_image = crate::domain::open_image_guessed(&source)
+            .context("decode source image for pass-through")?;
         let dimensions = source_image.dimensions();
         let source_rgb = source_image.to_rgb8();
         let job = self.allocate_job_for_source(&source)?;

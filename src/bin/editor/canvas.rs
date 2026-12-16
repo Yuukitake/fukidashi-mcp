@@ -1371,7 +1371,7 @@ impl EditorApp {
         {
             return;
         }
-        let image = match image::open(image_path) {
+        let image = match fukidashi_mcp::domain::open_image_guessed(image_path) {
             Ok(image) => image.to_rgb8(),
             Err(error) => {
                 self.error_message = Some(format!("eyedropper could not read image: {error}"));

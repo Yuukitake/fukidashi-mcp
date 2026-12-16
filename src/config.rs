@@ -19,6 +19,7 @@ pub const ENV_TEMP_DIR: &str = "FUKIDASHI_TEMP_DIR";
 pub const ENV_RUNTIME_DIR: &str = "FUKIDASHI_RUNTIME_DIR";
 pub const ENV_EXPORTS_DIR: &str = "FUKIDASHI_EXPORTS_DIR";
 pub const ENV_ORT: &str = "ORT_DYLIB_PATH";
+pub const ENV_ORT_THREADS: &str = "FUKIDASHI_ORT_THREADS";
 pub const ENV_ORT_GPU_DEPS: &str = "ORT_GPU_DEPS_DIR";
 pub const ENV_PROVIDER: &str = "FUKIDASHI_PROVIDER";
 pub const ENV_TARGET_LANGUAGE: &str = "FUKIDASHI_TARGET_LANGUAGE";
@@ -325,6 +326,9 @@ impl Config {
     }
     pub fn session_recycle_pages(&self) -> usize {
         env_usize(ENV_SESSION_RECYCLE_PAGES, DEFAULT_SESSION_RECYCLE_PAGES).min(10_000)
+    }
+    pub fn ort_intra_threads(&self) -> usize {
+        env_usize(ENV_ORT_THREADS, 4).clamp(1, 64)
     }
     pub fn gpu_memory_limit_bytes(&self) -> usize {
         env_usize(ENV_GPU_MEMORY_LIMIT_MIB, DEFAULT_GPU_MEMORY_LIMIT_MIB)

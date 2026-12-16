@@ -174,3 +174,41 @@ impl Project {
         Ok(())
     }
 }
+
+/// Open an image by sniffing its magic bytes first, falling back to extension
+/// only when format guessing does not identify a known header. This prevents
+/// PNG streams named `.jpg` from failing with `Illegal start bytes: 8950`.
+pub fn open_image_guessed(
+    path: &std::path::Path,
+) -> std::result::Result<image::DynamicImage, image::ImageError> {
+    let reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    reader.decode()
+}
+
+/// Read image dimensions by sniffing magic bytes rather than trusting the file extension.
+pub fn image_dimensions_guessed(
+    path: &std::path::Path,
+) -> std::result::Result<(u32, u32), image::ImageError> {
+    let reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    reader.into_dimensions()
+}
+
+#[cfg(test)]
+mod image_loading_tests {
+    use super::{image_dimensions_guessed, open_image_guessed};
+    use image::{ImageFormat, Rgb, RgbImage};
+
+    #[test]
+    fn decodes_png_content_with_jpeg_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("page.jpg");
+        let mut image = RgbImage::new(3, 2);
+        image.put_pixel(1, 1, Rgb([12, 34, 56]));
+        image.save_with_format(&path, ImageFormat::Png).unwrap();
+
+        let decoded = open_image_guessed(&path).unwrap().to_rgb8();
+        assert_eq!(decoded.dimensions(), (3, 2));
+        assert_eq!(*decoded.get_pixel(1, 1), Rgb([12, 34, 56]));
+        assert_eq!(image_dimensions_guessed(&path).unwrap(), (3, 2));
+    }
+}

@@ -1147,7 +1147,8 @@ fn validate_review_feedback(session: &Session, state: &Value, item: &Value) -> R
     let page = usize::try_from(page).map_err(|_| anyhow!("invalid review page"))?;
     let page_value = review_page(state, page)?;
     let source = page_image_path(session, state, page, "source", true)?;
-    let (width, height) = image::image_dimensions(&source).context("read review page size")?;
+    let (width, height) =
+        crate::domain::image_dimensions_guessed(&source).context("read review page size")?;
     let origin = object
         .get("origin")
         .and_then(Value::as_str)
@@ -2065,7 +2066,7 @@ pub fn build_corrected_clean_rgb(
     strokes: &[serde_json::Value],
 ) -> Result<image::RgbImage> {
     if strokes.is_empty() {
-        let base = image::open(cleaned)
+        let base = crate::domain::open_image_guessed(cleaned)
             .with_context(|| format!("read cleaned image {}", cleaned.display()))?
             .to_rgb8();
         return Ok(base);
@@ -4223,7 +4224,7 @@ fn render_page_locked(
             let _ = engine.finish_heavy_call(config.session_recycle_pages());
             result.map_err(|error| anyhow!("background cleaning missed prose: {error}"))?
         };
-        let mut merged_clean = image::open(&base_clean.cleaned_image)
+        let mut merged_clean = crate::domain::open_image_guessed(&base_clean.cleaned_image)
             .with_context(|| {
                 format!(
                     "read existing clean image {} before manual repair",
@@ -4231,7 +4232,7 @@ fn render_page_locked(
                 )
             })?
             .to_rgb8();
-        let mut merged_mask = image::open(&base_clean.mask_path)
+        let mut merged_mask = crate::domain::open_image_guessed(&base_clean.mask_path)
             .with_context(|| {
                 format!(
                     "read existing clean mask {} before manual repair",
@@ -4284,14 +4285,14 @@ fn render_page_locked(
         (cleaned.clone(), None)
     } else {
         let mut corrected = if strokes.is_empty() {
-            image::open(&cleaned)
+            crate::domain::open_image_guessed(&cleaned)
                 .with_context(|| format!("read cleaned image {}", cleaned.display()))?
                 .to_rgb8()
         } else {
             apply_correction_strokes(&cleaned, &strokes)?
         };
         if !removed_bubbles.is_empty() || !preserved_bubbles.is_empty() {
-            let original = image::open(&source_image)
+            let original = crate::domain::open_image_guessed(&source_image)
                 .with_context(|| format!("read source image {}", source_image.display()))?
                 .to_rgb8();
             let mut source_preservations = removed_bubbles.clone();
@@ -4721,7 +4722,7 @@ fn parse_stroke_color(stroke: &Value) -> image::Rgb<u8> {
 }
 
 fn apply_correction_strokes(cleaned: &Path, strokes: &[Value]) -> Result<image::RgbImage> {
-    let base = image::open(cleaned)
+    let base = crate::domain::open_image_guessed(cleaned)
         .with_context(|| format!("read cleaned image {}", cleaned.display()))?
         .to_rgb8();
     let mut output = base.clone();

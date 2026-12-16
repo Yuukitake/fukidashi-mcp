@@ -510,7 +510,7 @@ impl EditorApp {
 
     fn load_image_texture(&self, path: &PathBuf, name: &str) -> TextureHandle {
         let ctx = self.ctx();
-        match image::open(path).and_then(|img| Ok(img.to_rgba8())) {
+        match fukidashi_mcp::domain::open_image_guessed(path).map(|img| img.to_rgba8()) {
             Ok(rgba) => {
                 let size = [rgba.width() as usize, rgba.height() as usize];
                 let pixels = rgba.into_raw();
@@ -542,7 +542,7 @@ impl EditorApp {
 
     fn load_thumbnail_texture(&self, path: &PathBuf, name: &str) -> TextureHandle {
         let ctx = self.ctx();
-        match image::open(path) {
+        match fukidashi_mcp::domain::open_image_guessed(path) {
             Ok(image) => {
                 let rgba = image
                     .thumbnail(THUMBNAIL_MAX_EDGE, THUMBNAIL_MAX_EDGE)
@@ -583,7 +583,7 @@ impl EditorApp {
                 &strokes,
             )
             .unwrap_or_else(|_| {
-                image::open(&page.cleaned_image_path)
+                fukidashi_mcp::domain::open_image_guessed(&page.cleaned_image_path)
                     .map(|i| i.to_rgb8())
                     .unwrap_or_else(|_| image::RgbImage::new(1, 1))
             });

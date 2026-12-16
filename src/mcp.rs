@@ -1254,12 +1254,13 @@ fn validate_prose_source_coverage(
     source_image: &Path,
     plan: &StrictSubmissionPlan,
 ) -> Result<(), FukidashiError> {
-    let (width, height) = image::image_dimensions(source_image).map_err(|error| {
-        FukidashiError::InvalidInput(format!(
-            "unable to validate prose coverage for {}: {error}",
-            source_image.display()
-        ))
-    })?;
+    let (width, height) =
+        crate::domain::image_dimensions_guessed(source_image).map_err(|error| {
+            FukidashiError::InvalidInput(format!(
+                "unable to validate prose coverage for {}: {error}",
+                source_image.display()
+            ))
+        })?;
     let page_area = (width as f32 * height as f32).max(1.0);
     let Some(bubbles) = analysis
         .get("bubbles")
@@ -6504,7 +6505,7 @@ impl FukidashiServer {
             if !has_flag {
                 anyhow::bail!("bbox does not match a current missing-dialogue flag on this page");
             }
-            let (width, height) = image::image_dimensions(&source)?;
+            let (width, height) = crate::domain::image_dimensions_guessed(&source)?;
             if rect.x1 < 0.0 || rect.y1 < 0.0 || rect.x2 > width as f32 || rect.y2 > height as f32 {
                 anyhow::bail!("source bbox is outside the managed page bounds");
             }
@@ -6529,7 +6530,7 @@ impl FukidashiServer {
             let source_for_worker = source.clone();
             let result = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
                 let _permit = permit;
-                let original = image::open(&source_for_worker)?.to_rgb8();
+                let original = crate::domain::open_image_guessed(&source_for_worker)?.to_rgb8();
                 let crop = image::imageops::crop_imm(
                     &original,
                     left,
@@ -6741,7 +6742,7 @@ impl FukidashiServer {
                 if source_ocr.len() > 4096 || source_text.len() > 4096 {
                     anyhow::bail!("source text is too long (maximum 4096 UTF-8 bytes)");
                 }
-                let (width, height) = image::image_dimensions(&source)?;
+                let (width, height) = crate::domain::image_dimensions_guessed(&source)?;
                 if bbox.x1 < 0.0
                     || bbox.y1 < 0.0
                     || bbox.x2 > width as f32
