@@ -1,11 +1,14 @@
-//! Standalone desktop entry point for opening or importing Fukidashi projects.
+//! Standalone desktop entry point for opening or preparing Fukidashi projects.
 
 use std::path::PathBuf;
 
 use clap::Parser;
 
+mod desktop_api;
+mod desktop_auto;
 #[path = "desktop_import/mod.rs"]
 mod desktop_import;
+mod desktop_launcher;
 mod editor_startup;
 pub(crate) use editor_startup::ExitState;
 pub(crate) const STANDALONE: bool = true;
@@ -14,16 +17,27 @@ pub(crate) const STANDALONE: bool = true;
 #[command(
     name = "fukidashi-desktop",
     version,
-    about = "Open or import a Fukidashi project"
+    about = "Open or prepare a Fukidashi project"
 )]
 struct DesktopCli {
-    /// Existing project directory or folder of images to import.
+    /// Existing project directory or folder of images to prepare.
     project_dir: Option<PathBuf>,
+    /// Run OCR and translation for the positional folder.
+    #[arg(long)]
+    auto: bool,
+    /// Print the prepared job path and exit after --auto completes.
+    #[arg(long, requires = "auto")]
+    prepare_only: bool,
 }
 
 fn main() -> std::process::ExitCode {
     let cli = DesktopCli::parse();
-    std::process::ExitCode::from(run_standalone(cli.project_dir) as u8)
+    let code = if cli.auto {
+        run_headless_auto(cli.project_dir, cli.prepare_only)
+    } else {
+        run_standalone(cli.project_dir)
+    };
+    std::process::ExitCode::from(code as u8)
 }
 
 fn run_standalone(project_dir: Option<PathBuf>) -> i32 {
@@ -57,71 +71,54 @@ fn run_standalone(project_dir: Option<PathBuf>) -> i32 {
         }
     };
 
-    let job_dir = if selected.join("project.json").is_file() {
-        match std::fs::read(selected.join("project.json")).and_then(|bytes| {
-            serde_json::from_slice::<serde_json::Value>(&bytes).map_err(std::io::Error::other)
-        }) {
-            Ok(value)
-                if value
-                    .get("pages")
-                    .and_then(serde_json::Value::as_array)
-                    .and_then(|pages| pages.first())
-                    .and_then(|page| page.get("image_path"))
-                    .and_then(serde_json::Value::as_str)
-                    .is_some() =>
-            {
-                selected
-            }
-            Ok(_) => {
-                editor_startup::show_dialog(
-                    "Invalid Fukidashi project",
-                    &format!(
-                        "{} must contain a non-empty pages array with an image_path on its first page.",
-                        selected.join("project.json").display()
-                    ),
-                    rfd::MessageLevel::Error,
-                );
-                return editor_startup::EXIT_ERROR;
-            }
+    if !selected.join("project.json").is_file() {
+        return match desktop_launcher::launch(selected, desktop_launcher::load_settings()) {
+            Ok(()) => editor_startup::EXIT_OK,
             Err(error) => {
                 editor_startup::show_dialog(
-                    "Invalid Fukidashi project",
-                    &format!(
-                        "Could not read a valid project.json in {}: {error}",
-                        selected.display()
-                    ),
+                    "Desktop setup failed",
+                    &format!("{error:#}"),
                     rfd::MessageLevel::Error,
                 );
-                return editor_startup::EXIT_ERROR;
+                editor_startup::EXIT_ERROR
             }
-        }
-    } else {
-        let answer = rfd::MessageDialog::new()
-            .set_title("Create a manual project?")
-            .set_description(format!(
-                "{} has no project.json. Import its images as a new manual project?",
-                selected.display()
-            ))
-            .set_level(rfd::MessageLevel::Info)
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show();
-        if answer != rfd::MessageDialogResult::Yes {
-            return editor_startup::EXIT_CLOSED;
-        }
-        match desktop_import::import_folder(&selected) {
-            Ok(path) => path,
-            Err(error) => {
-                editor_startup::show_dialog(
-                    "Import failed",
-                    &error.to_string(),
-                    rfd::MessageLevel::Error,
-                );
-                return editor_startup::EXIT_ERROR;
-            }
-        }
-    };
+        };
+    }
 
-    let (review, lease) = match ensure_desktop_review(&job_dir) {
+    let project_path = selected.join("project.json");
+    match std::fs::read(&project_path).and_then(|bytes| {
+        serde_json::from_slice::<serde_json::Value>(&bytes).map_err(std::io::Error::other)
+    }) {
+        Ok(value)
+            if value
+                .get("pages")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|pages| pages.first())
+                .and_then(|page| page.get("image_path"))
+                .and_then(serde_json::Value::as_str)
+                .is_some() => {}
+        Ok(_) => {
+            editor_startup::show_dialog(
+                "Invalid Fukidashi project",
+                &format!(
+                    "{} must contain a non-empty pages array with an image_path on its first page.",
+                    project_path.display()
+                ),
+                rfd::MessageLevel::Error,
+            );
+            return editor_startup::EXIT_ERROR;
+        }
+        Err(error) => {
+            editor_startup::show_dialog(
+                "Invalid Fukidashi project",
+                &format!("Could not read {}: {error}", project_path.display()),
+                rfd::MessageLevel::Error,
+            );
+            return editor_startup::EXIT_ERROR;
+        }
+    }
+
+    let (review, lease) = match ensure_desktop_review(&selected) {
         Ok(review) => review,
         Err(error) => {
             editor_startup::show_dialog(
@@ -133,12 +130,85 @@ fn run_standalone(project_dir: Option<PathBuf>) -> i32 {
         }
     };
     editor_startup::run_with_cli(
-        job_dir,
+        selected,
         Some(review.review_session_id),
         Some(review.revision),
         None,
         Some(lease),
     )
+}
+
+fn run_headless_auto(folder: Option<PathBuf>, prepare_only: bool) -> i32 {
+    let Some(folder) = folder else {
+        eprintln!("--auto requires an image folder as the positional argument");
+        return editor_startup::EXIT_ERROR;
+    };
+    let folder = match std::fs::canonicalize(&folder) {
+        Ok(path) if path.is_dir() => path,
+        Ok(path) => {
+            eprintln!("{} is not a directory", path.display());
+            return editor_startup::EXIT_ERROR;
+        }
+        Err(error) => {
+            eprintln!("cannot resolve {}: {error}", folder.display());
+            return editor_startup::EXIT_ERROR;
+        }
+    };
+    let job = if folder.join("project.json").is_file() {
+        folder
+    } else {
+        match desktop_import::import_folder(&folder) {
+            Ok(job) => job,
+            Err(error) => {
+                eprintln!("cannot import image folder: {error:#}");
+                return editor_startup::EXIT_ERROR;
+            }
+        }
+    };
+
+    let mut settings = desktop_api::Settings::default();
+    if let Ok(value) = std::env::var("FUKIDASHI_API_ENDPOINT") {
+        settings.endpoint = value;
+    }
+    if let Ok(value) = std::env::var("FUKIDASHI_API_MODEL") {
+        settings.model = value;
+    }
+    settings.target =
+        std::env::var("FUKIDASHI_TARGET_LANGUAGE").unwrap_or_else(|_| "Vietnamese".to_owned());
+
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    if let Err(error) =
+        desktop_auto::run(&job, &settings, |message| eprintln!("{message}"), &cancel)
+    {
+        eprintln!("automatic preparation failed: {error:#}");
+        return editor_startup::EXIT_ERROR;
+    }
+    if prepare_only {
+        println!("{}", job.display());
+        return editor_startup::EXIT_OK;
+    }
+
+    let executable = match std::env::current_exe() {
+        Ok(executable) => executable,
+        Err(error) => {
+            eprintln!("cannot resolve desktop executable: {error}");
+            return editor_startup::EXIT_ERROR;
+        }
+    };
+    match std::process::Command::new(executable)
+        .arg(&job)
+        .env_remove("FUKIDASHI_API_KEY")
+        .spawn()
+    {
+        Ok(_) => editor_startup::EXIT_OK,
+        Err(error) => {
+            eprintln!(
+                "prepared {}, but could not open the editor: {error}",
+                job.display()
+            );
+            editor_startup::EXIT_ERROR
+        }
+    }
 }
 
 fn read_review_strict(
@@ -273,6 +343,16 @@ mod tests {
         assert!(DesktopCli::try_parse_from(["fukidashi-desktop", "/tmp/project"]).is_ok());
         assert!(
             DesktopCli::try_parse_from(["fukidashi-desktop", "--review-session-id", "id"]).is_err()
+        );
+        assert!(DesktopCli::try_parse_from(["fukidashi-desktop", "--prepare-only"]).is_err());
+        assert!(
+            DesktopCli::try_parse_from([
+                "fukidashi-desktop",
+                "--auto",
+                "--prepare-only",
+                "/tmp/images"
+            ])
+            .is_ok()
         );
     }
 

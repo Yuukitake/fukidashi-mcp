@@ -285,12 +285,36 @@ When chapter processing completes, Fukidashi triggers the native **Fukidashi Edi
 * **Translator Feedback**: Flag missing dialogue or request fixes from the editor, then return that review feedback to the translation agent.
 * **Approve & Export**: Approve the reviewed chapter; the MCP export supports ZIP, EPUB, or standalone HTML (`html_monolith`).
 
-### Standalone manual workflow
+### Standalone desktop launcher
 
-`fukidashi-desktop` is the independent desktop app for manual projects. `fukidashi-editor` is launched by the MCP pipeline after an agent has prepared translations and typesetting; the desktop app does not connect to an MCP client or translate text automatically. Put source images in a folder, then open that folder to import them as a project, or select an existing project folder containing `project.json`. Approving a standalone project exports a ZIP archive. The project folder argument is optional; without it, the app opens a folder picker:
+`fukidashi-desktop` opens an existing project directly. For a raw image folder it opens a setup window with **Manual** and **OCR + translate** actions. Manual mode imports the folder without using the API. OCR + translate runs in the background, shows progress, supports cancellation, and opens the prepared job in a separate editor process. Approving a standalone project exports a ZIP archive. The folder argument is optional; without it, the app opens a folder picker:
 
 ```text
 fukidashi-desktop [PROJECT_OR_IMAGE_FOLDER]
+```
+
+Build the desktop executable with the `editor` feature and run it in a graphical Linux session with a working Wayland or X11 display and native file chooser backend (XDG Desktop Portal or GTK, as provided by `rfd`):
+
+```bash
+cargo build --features editor --bin fukidashi-desktop
+./target/debug/fukidashi-desktop /path/to/images
+```
+
+The setup window accepts an OpenAI-compatible endpoint, API key, model, and target language. The API key field is masked. Endpoint, model, and target preferences are saved under the user config directory; the key is never written to preferences. Changing the endpoint clears the current key so it cannot be sent to a different host without entering it again. Endpoint URLs containing userinfo, query strings, or fragments are rejected.
+
+These environment variables can prefill or configure the automatic workflow:
+
+| Variable | Purpose |
+| --- | --- |
+| `FUKIDASHI_API_KEY` | API key; read into memory and never persisted |
+| `FUKIDASHI_API_ENDPOINT` | OpenAI-compatible API endpoint |
+| `FUKIDASHI_API_MODEL` | Translation model name |
+| `FUKIDASHI_TARGET_LANGUAGE` | Translation target; defaults to Vietnamese |
+
+For headless import and preparation, pass the image folder positionally with `--auto --prepare-only`. Progress is written to stderr and the resulting job directory is printed to stdout. Omit `--prepare-only` to open the prepared job in the editor afterward:
+
+```bash
+FUKIDASHI_API_KEY=... fukidashi-desktop --auto --prepare-only /path/to/images
 ```
 
 ---
