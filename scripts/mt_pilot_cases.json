@@ -1,0 +1,436 @@
+{
+  "training": [
+    {
+      "id": "slang-alone",
+      "context": [["明日の朝、駅前でね。", "Mai sáng gặp ở trước ga nhé."]],
+      "items": [{"source": "えっちすぎｗ", "reference": "Dâm quá, haha!", "budget": 18}]
+    },
+    {
+      "id": "stutter-plus-warning",
+      "items": [
+        {"source": "む、無理だってば！", "reference": "K-không được đâu mà!"},
+        {"source": "ちょっ、ちょっと待って！", "reference": "K-khoan đã!"}
+      ]
+    },
+    {
+      "id": "fragment-without-vocative",
+      "items": [
+        {"source": "そこっ…！", "reference": "Chỗ đó…!", "budget": 13},
+        {"source": "胸っ…♡", "reference": "Ngực…♡", "budget": 14}
+      ]
+    },
+    {
+      "id": "spoken-register",
+      "context": [["こっち来て、抱いてよ。", "Lại đây ôm em đi."]],
+      "items": [
+        {"source": "やめるな、もっと強く突いて！", "reference": "Đừng dừng, đâm mạnh hơn nữa!"},
+        {"source": "チンポ抜かないで、まだイってないっ！", "reference": "Đừng rút cặc ra, em chưa lên đỉnh!"}
+      ]
+    },
+    {
+      "id": "partner-roles",
+      "context": [["黒田さん、こっち見て。", "Anh Kuroda, nhìn em nè."]],
+      "items": [
+        {"source": "千夏、お前が俺を押し倒したんだろ。", "reference": "Chinatsu, em mới là người đè anh xuống mà."},
+        {"source": "だって先に触ったのは黒田さんじゃん！", "reference": "Tại anh Kuroda sờ em trước chứ bộ!"}
+      ]
+    },
+    {
+      "id": "standalone-after-shop-context",
+      "context": [["にんじんはそこに置いて。", "Để cà rốt ở đó đi."]],
+      "items": [{"source": "あっ、痛い痛い！", "reference": "Á, đau, đau!", "budget": 16}]
+    },
+    {
+      "id": "breath-versus-surprise",
+      "items": [
+        {"source": "はぁっ、んっ…", "reference": "Haa… ưm…", "budget": 15},
+        {"source": "は？知らないけど。", "reference": "Hả? Tôi có biết đâu."}
+      ]
+    },
+    {
+      "id": "expressive-repeats",
+      "items": [
+        {"source": "なっ…なに何してんだ？", "reference": "C-cậu đang làm gì thế?"},
+        {"source": "うそ、うそ、うそっ！", "reference": "Xạo, xạo, xạo!"}
+      ]
+    },
+    {
+      "id": "laughter-versus-letter",
+      "items": [
+        {"source": "まじかよｗｗ", "reference": "Thật luôn á, haha!"},
+        {"source": "500Wまでだよ。", "reference": "Tối đa 500 W thôi."}
+      ]
+    },
+    {
+      "id": "character-not-word",
+      "context": [["時雨に伝えておいたよ。", "Tôi báo với Shigure rồi."]],
+      "items": [{"source": "夕立じゃない、時雨だ。", "reference": "Không phải Yuudachi, là Shigure."}]
+    },
+    {
+      "id": "near-kana",
+      "items": [
+        {"source": "開けちやだめっ！", "reference": "Đừng có mở ra!"},
+        {"source": "ノックしてよ！", "reference": "Gõ cửa đi chứ!"}
+      ]
+    },
+    {
+      "id": "caption-and-shout",
+      "context": [["THE NEXT MORNING", "Sáng hôm sau"]],
+      "items": [
+        {"source": "11 DAYS EARLIER", "reference": "11 NGÀY TRƯỚC", "budget": 17},
+        {"source": "I said lock it, not leave it open!", "reference": "Tôi bảo khóa lại, ai bảo để mở!"}
+      ]
+    },
+    {
+      "id": "numbers-and-units",
+      "items": [
+        {"source": "200mlじゃ足りない。あと50ml入れて。", "reference": "200 ml chưa đủ. Đổ thêm 50 ml."},
+        {"source": "2.5mmずれてる。", "reference": "Lệch 2,5 mm rồi."}
+      ]
+    },
+    {
+      "id": "chinese-negation",
+      "items": [
+        {"source": "我没答应他，我答应的是你。", "reference": "Tôi đâu có đồng ý với anh ta. Tôi đồng ý với cậu."},
+        {"source": "等一下，门还没关！", "reference": "Khoan, cửa chưa đóng!"}
+      ]
+    },
+    {
+      "id": "word-sense-food",
+      "context": [["ラーメン大盛り、お待たせしました。", "Mì ramen phần lớn của anh đây, để anh đợi lâu rồi."]],
+      "items": [{"source": "イケると思ったのに！", "reference": "Tưởng ăn nổi chứ!"}]
+    },
+    {
+      "id": "explicit-without-overwriting-speaker",
+      "context": [["何すんだ、離せ！", "Mày làm gì đấy, buông ra!"]],
+      "items": [
+        {"source": "穴、いじんなよ…っ", "reference": "Đừng nghịch cái lỗ nữa…!"},
+        {"source": "顔にかけてやる。", "reference": "Tao bắn lên mặt mày cho coi."}
+      ]
+    },
+    {
+      "id": "narration-age-and-identity",
+      "context": [["TAKUMI WAS ALREADY 32.", "Takumi đã 32 tuổi."]],
+      "items": [{"source": "YUKI, 29. SECOND YEAR ON THE JOB.", "reference": "Yuki, 29 tuổi. Năm thứ hai đi làm."}]
+    },
+    {
+      "id": "politeness-and-same-surname",
+      "context": [["加賀先輩って、いつもみんなのお姉さんみたい。", "Chị Kaga cứ như chị cả của cả nhóm ấy."]],
+      "items": [{"source": "加賀先輩にお渡しください。", "reference": "Xin gửi cái này cho chị Kaga giúp em."}]
+    },
+    {
+      "id": "narration-keeps-instruction-out",
+      "items": [
+        {"source": "4か月後――", "reference": "4 tháng sau…", "budget": 16},
+        {"source": "つづく", "reference": "Còn tiếp", "budget": 12}
+      ]
+    },
+    {
+      "id": "growl-and-denial",
+      "items": [
+        {"source": "うわっ、俺のじゃない！", "reference": "Ối, có phải của tôi đâu!"},
+        {"source": "ふぅっ…", "reference": "Phù…", "budget": 12}
+      ]
+    },
+    {
+      "id": "departure-board-and-time",
+      "context": [["THE LAST BUS LEFT AT 10:40.", "Chuyến xe buýt cuối chạy lúc 10:40."]],
+      "items": [
+        {"source": "NEXT TRAIN IN 8 MINUTES", "reference": "8 PHÚT NỮA CÓ CHUYẾN TÀU TIẾP THEO"},
+        {"source": "PLATFORM 4 — EASTBOUND", "reference": "SÂN GA 4 — HƯỚNG ĐÔNG"}
+      ]
+    },
+    {
+      "id": "wide-latin-print",
+      "items": [
+        {"source": "ＥＰＩＳＯＤＥ ９ — ４ ＷＥＥＫＳ ＥＡＲＬＩＥＲ", "reference": "TẬP 9 — 4 TUẦN TRƯỚC"},
+        {"source": "ＬＩＮＥ ２ ＣＬＯＳＥＤ", "reference": "TUYẾN 2 TẠM ĐÓNG"}
+      ]
+    },
+    {
+      "id": "tax-inclusion-pair",
+      "items": [
+        {"source": "2本で税込860円です。", "reference": "Hai cái là 860 yên, đã gồm thuế."},
+        {"source": "こっちは消費税別で450円ね。", "reference": "Cái này 450 yên, chưa tính thuế."},
+        {"source": "运费已经算在240元里面了。", "reference": "240 tệ đã bao gồm phí vận chuyển."}
+      ]
+    },
+    {
+      "id": "name-alignment-through-context",
+      "context": [["矢矧と木曾はもう戻ったか？", "Yahagi với Kiso về chưa?"]],
+      "items": [
+        {"source": "木曾なら矢矧を探しに行ったよ。", "reference": "Kiso đi tìm Yahagi rồi."},
+        {"source": "矢矧が木曾を呼びに来たんじゃなかった？", "reference": "Chẳng phải Yahagi tới gọi Kiso à?"}
+      ]
+    },
+    {
+      "id": "same-verb-different-object",
+      "items": [
+        {"source": "首じゃなくて袖をつまんだだけ。", "reference": "Tôi chỉ níu tay áo, có túm cổ đâu."},
+        {"source": "胸ぐらをつかんだのはお前だろ！", "reference": "Cậu mới là người túm cổ áo tôi mà!"},
+        {"source": "握手したいわけじゃない。手をどけて。", "reference": "Tôi đâu có muốn bắt tay. Bỏ tay ra đi."}
+      ]
+    },
+    {
+      "id": "unrelated-context-stutters",
+      "context": [["この部屋は全部で五人だよ。", "Phòng này có tổng cộng năm người."]],
+      "items": [
+        {"source": "さ、さわらないで！", "reference": "Đ-đừng chạm vào tôi!"},
+        {"source": "さわ、触っちゃやだっ！", "reference": "Đ-đừng sờ mà!"}
+      ]
+    },
+    {
+      "id": "distinct-sounds",
+      "items": [
+        {"source": "バタン！", "reference": "Rầm!", "budget": 9},
+        {"source": "コトン", "reference": "Cộp", "budget": 8},
+        {"source": "ドスンッ", "reference": "Huỵch!", "budget": 12},
+        {"source": "あぶなっ！", "reference": "Suýt nữa!", "budget": 12}
+      ]
+    },
+    {
+      "id": "respect-register-before-and-after",
+      "context": [["先生、相談してもいいですか。", "Thầy ơi, em hỏi chuyện này được không ạ?"]],
+      "items": [
+        {"source": "好きに呼んでいいよ。もう卒業しているんだから。", "reference": "Cứ gọi sao cũng được. Em tốt nghiệp rồi còn gì."},
+        {"source": "でも名字で呼ぶのはまだ慣れなくて。", "reference": "Nhưng em vẫn chưa quen gọi thầy bằng họ thôi."}
+      ]
+    },
+    {
+      "id": "explicit-agency-boundary",
+      "context": [["葵、言いにくかったら首を振って。", "Aoi, khó nói thì em cứ lắc đầu nhé."]],
+      "items": [
+        {"source": "顔に出していいよ、口に入れるのはなしね。", "reference": "Bắn lên mặt em thì được, đừng cho vào miệng nhé."},
+        {"source": "奥に出したのは私じゃないってば！", "reference": "Đã bảo người bắn sâu vào trong đâu phải tôi!"}
+      ]
+    },
+    {
+      "id": "brief-audible-reaction",
+      "items": [
+        {"source": "ぎゃっ、熱っ！", "reference": "Á, nóng!", "budget": 12},
+        {"source": "うっ、目にしみる。", "reference": "Úi, cay mắt quá."},
+        {"source": "いたた…無茶すんな。", "reference": "Ái da… Đừng có làm liều."}
+      ]
+    },
+    {
+      "id": "caption-with-quiet-context",
+      "context": [["ほら、もう寝なさい。", "Nào, đi ngủ đi con."]],
+      "items": [
+        {"source": "七日後の夕方", "reference": "Chiều tối 7 ngày sau"},
+        {"source": "LAST ADMISSION 30 MINUTES BEFORE CLOSING", "reference": "NGỪNG NHẬN KHÁCH 30 PHÚT TRƯỚC GIỜ ĐÓNG CỬA"}
+      ]
+    },
+    {
+      "id": "exact-frequency",
+      "items": [
+        {"source": "どれが二度目だよ。俺はもう四回言ったぞ。", "reference": "Lần thứ hai gì chứ. Tôi nói tới bốn lần rồi đấy."},
+        {"source": "Of the four keys, only two work.", "reference": "Trong bốn chiếc chìa khóa, chỉ hai chiếc dùng được."}
+      ]
+    },
+    {
+      "id": "context-is-not-an-answer",
+      "context": [["The kettle has been on since six.", "Ấm nước bật từ 6 giờ rồi."]],
+      "items": [{"source": "That joke was filthy, haha!", "reference": "Đùa gì tục thế, haha!", "budget": 26}]
+    },
+    {
+      "id": "implied-actor-short-batch",
+      "items": [
+        {"source": "は、離せって！", "reference": "B-bảo buông ra!", "budget": 19},
+        {"source": "外で待ってるって言ってた。", "reference": "Có dặn là sẽ đợi ở ngoài."},
+        {"source": "まだ心の準備ができてない。", "reference": "Vẫn chưa chuẩn bị tinh thần."}
+      ]
+    }
+  ],
+  "held_out": [
+    {
+      "id": "held-slang-context",
+      "context": [["機械室は一階にある。", "Phòng máy nằm ở tầng một."]],
+      "items": [
+        {"source": "うわ、ドスケベじゃんｗｗ", "reference": "Trời, dâm hết chỗ nói, haha!", "require": [["dâm", "tục", "bậy", "đồi trụy"]], "forbid": ["phòng máy"]}
+      ]
+    },
+    {
+      "id": "held-physical-reaction",
+      "context": [["指、挟んだ！", "Kẹt ngón tay rồi!"]],
+      "items": [
+        {"source": "いたっ！", "reference": "Á, đau!", "budget": 14, "require": [["đau", "á!", "ái!"]], "forbid": ["ở đây", "thấy rồi"]}
+      ]
+    },
+    {
+      "id": "held-repetition",
+      "items": [
+        {"source": "な、なんだよそれ！", "reference": "C-cái gì vậy!", "require": [["gì"]]},
+        {"source": "まだ、まだ、まだ終わってない！", "reference": "Chưa, chưa, vẫn chưa xong!", "require": [["chưa", "không"], ["xong", "kết thúc", "hết"]]}
+      ]
+    },
+    {
+      "id": "held-names",
+      "context": [["瑞鳳はすぐ戻ると思う。", "Chắc Zuihou sẽ quay lại ngay."]],
+      "items": [
+        {"source": "長門さんが瑞鳳を呼んでる。", "reference": "Chị Nagato đang gọi Zuihou.", "require": [["nagato"], ["zuihou", "zuihō", "zuiho"]]}
+      ]
+    },
+    {
+      "id": "held-strong-itself",
+      "context": [["もっと近くに来て。", "Lại gần em thêm chút."]],
+      "items": [
+        {"source": "絶対抜くなっ、奥で出してよ！", "reference": "Đừng có rút ra, bắn sâu vào trong em đi!", "require": [["đừng rút", "đừng có rút", "không được rút", "chớ rút", "đừng nhấc"], ["bắn", "xuất", "phóng"]]},
+        {"source": "アソコに触んないでっ！", "reference": "Đừng đụng vào chỗ đó!", "require": [["đừng", "không được"], ["chạm", "đụng", "sờ"]]}
+      ]
+    },
+    {
+      "id": "held-fragment-register",
+      "items": [
+        {"source": "おっぱい、やわらかっ…♡", "reference": "Ngực mềm quá…♡", "require": [["ngực", "vú"], ["mềm"]], "forbid": ["em ơi", "anh ơi"]},
+        {"source": "あぁっ…♡", "reference": "Aah…♡", "forbid": ["xin", "em ơi", "anh ơi", "có phải"]}
+      ]
+    },
+    {
+      "id": "held-negation-and-scope",
+      "context": [["美咲、嫌だったらそう言ってね。", "Misaki, em thấy khó chịu thì cứ nói anh nhé."]],
+      "items": [
+        {"source": "き、キスだけだって言ったよね？", "reference": "A-anh bảo chỉ hôn thôi mà?", "require": [["hôn"], ["chỉ", "thôi"]]},
+        {"source": "下着まで脱げなんて言ってない。", "reference": "Anh đâu có bảo em cởi cả đồ lót.", "require": [["đồ lót", "quần lót"], ["chưa", "không", "đâu có"]]}
+      ]
+    },
+    {
+      "id": "held-agency",
+      "context": [["ミカ、私の話を最後まで聞いて。", "Mika, nghe tôi nói hết đã."]],
+      "items": [
+        {"source": "ミカが先に俺の腕つかんだろ！", "reference": "Mika là người túm tay tôi trước mà!", "require": [["mika"], ["tay"], ["trước"]]},
+        {"source": "私がつかんだのは袖だけよ。", "reference": "Tôi chỉ túm lấy tay áo thôi.", "require": [["tay áo", "ống tay"], ["chỉ", "thôi"]]}
+      ]
+    },
+    {
+      "id": "held-caption-fullwidth",
+      "context": [["TWO YEARS BEFORE THE ACCIDENT", "Hai năm trước vụ tai nạn"]],
+      "items": [
+        {"source": "ＣＨＡＰＴＥＲ １２ — ７ ＷＥＥＫＳ ＬＡＴＥＲ", "reference": "CHƯƠNG 12 — 7 TUẦN SAU", "budget": 31, "require": [["12"], ["7"], ["tuần"], ["sau"]]},
+        {"source": "DEPARTURE IN 15 MINUTES", "reference": "15 PHÚT NỮA KHỞI HÀNH", "require": [["15"], ["phút"], ["khởi hành", "xuất phát", "rời bến"]]}
+      ]
+    },
+    {
+      "id": "held-time-correction",
+      "items": [
+        {"source": "12分じゃない、21分よ。", "reference": "Không phải 12 phút, là 21 phút.", "require": [["12"], ["21"], ["phút"]]},
+        {"source": "忘れ物、二つじゃなくて三つだ。", "reference": "Để quên ba món, không phải hai.", "require": [["hai", "2"], ["ba", "3"], ["quên"]]}
+      ]
+    },
+    {
+      "id": "held-english-narration",
+      "items": [
+        {"source": "Only Hina had seen the key.", "reference": "Chỉ Hina từng nhìn thấy chiếc chìa khóa.", "require": [["hina"], ["chìa"], ["chỉ", "duy nhất", "mỗi"]]},
+        {"source": "He had never met either of them.", "reference": "Anh ấy chưa từng gặp ai trong hai người họ.", "require": [["chưa", "không"], ["gặp"]]}
+      ]
+    },
+    {
+      "id": "held-english-voice",
+      "items": [
+        {"source": "Her voice was shaking.", "reference": "Giọng cô run lên.", "require": [["giọng"], ["run"]]},
+        {"source": "I'm n-not scared. Just shut the door, okay?", "reference": "T-tôi đâu có sợ. Đóng cửa lại đi, được không?", "require": [["sợ"], ["cửa"], ["không", "đâu"]]}
+      ]
+    },
+    {
+      "id": "held-chinese-agency",
+      "items": [
+        {"source": "是你先拉住我的，不是我拦着你。", "reference": "Cậu kéo giữ tôi trước. Tôi đâu có chặn cậu.", "require": [["trước"], ["kéo", "giữ", "túm"], ["không", "đâu"]]},
+        {"source": "别再叫我老师了，我们早毕业了。", "reference": "Đừng gọi tôi là thầy nữa, tụi mình tốt nghiệp lâu rồi.", "require": [["gọi"], ["thầy", "cô", "giáo viên"], ["tốt nghiệp"]]}
+      ]
+    },
+    {
+      "id": "held-sfx-and-sigh",
+      "items": [
+        {"source": "ふう…間に合った。", "reference": "Phù… vừa kịp.", "require": [["kịp", "đúng giờ"]]},
+        {"source": "ドサッ", "reference": "Bịch!", "budget": 12, "require": [["bịch", "thịch", "huỵch", "phịch", "rầm", "bụp"]]}
+      ]
+    },
+    {
+      "id": "held-rough-ocr",
+      "context": [["手が動かない！", "Tay tôi cử động không được!"]],
+      "items": [
+        {"source": "はな、離してょ！", "reference": "B-buông tôi ra!", "require": [["buông", "thả"]]},
+        {"source": "こわくなぃ…よ。", "reference": "Không… sợ đâu.", "require": [["không", "chẳng", "đâu"], ["sợ"]]}
+      ]
+    },
+    {
+      "id": "held-dimensions",
+      "items": [
+        {"source": "3.5mmを二本、税込720円で。", "reference": "Hai cái 3,5 mm, 720 yên đã gồm thuế.", "require": [["3,5", "3.5"], ["hai", "2"], ["720"], ["thuế"]]}
+      ]
+    },
+    {
+      "id": "held-family-ambiguity",
+      "items": [
+        {"source": "息子じゃない。弟だよ。", "reference": "Không phải con trai đâu. Em trai đấy.", "require": [["con trai"], ["em trai"], ["không", "đâu"]]},
+        {"source": "名前は本人に聞いて。", "reference": "Muốn biết tên thì hỏi chính người đó.", "require": [["tên"], ["hỏi"]]}
+      ]
+    }
+  ],
+  "challenge": [
+    {
+      "id": "challenge-wrongly-accused",
+      "context": [["蓮は急いでいたね。", "Ren đang vội nhỉ."]],
+      "items": [
+        {"source": "先に背中を押したのは蓮だよ。私じゃない。", "reference": "Ren đẩy lưng trước đấy. Tôi đâu có làm.", "require": [["ren"], ["đẩy"], ["trước"], ["không", "đâu", "chẳng"]]},
+        {"source": "あたしの服じゃなくて、梨花の上着をつかんだの。", "reference": "Tôi túm áo khoác của Rika, có phải áo mình đâu.", "require": [["rika"], ["áo khoác", "áo ngoài"], ["không", "đâu"]]}
+      ]
+    },
+    {
+      "id": "challenge-transport-boards",
+      "context": [["窓口は午後七時まで。", "Quầy bán vé mở tới 7 giờ tối."]],
+      "items": [
+        {"source": "電車は18分後に来ます。", "reference": "Tàu sẽ tới sau 18 phút.", "require": [["tàu"], ["18"], ["phút"]]},
+        {"source": "PLATFORM CLOSED UNTIL 6:20 A.M.", "reference": "SÂN GA ĐÓNG ĐẾN 6:20 SÁNG", "require": [["sân ga", "ke ga"], ["đóng"], ["6:20", "6 giờ 20"], ["sáng"]]}
+      ]
+    },
+    {
+      "id": "challenge-price-direction",
+      "items": [
+        {"source": "このケーブルは税込430円で買えます。", "reference": "Dây cáp này giá 430 yên, đã gồm thuế.", "require": [["cáp", "dây"], ["430"], ["thuế"]], "forbid": ["chưa", "trước thuế", "không gồm", "chưa tính"]},
+        {"source": "入場料は税抜きで560円。", "reference": "Vé vào cửa 560 yên, chưa tính thuế.", "require": [["560"], ["chưa", "trước thuế", "không gồm", "chưa tính"], ["thuế"]]}
+      ]
+    },
+    {
+      "id": "challenge-explicit-boundary",
+      "items": [
+        {"source": "もっと奥まで入れて、でも中に出しちゃだめっ！", "reference": "Cho sâu hơn nữa, nhưng đừng bắn vào trong!", "require": [["sâu"], ["đừng", "không được"], ["bắn", "xuất", "phóng"], ["trong"]]},
+        {"source": "ナカに出す気なの、マジかよ…", "reference": "Định bắn vào trong thật đấy à…?", "require": [["trong"], ["bắn", "xuất", "phóng"], ["thật", "thiệt"]]}
+      ]
+    },
+    {
+      "id": "challenge-sound-and-stutter",
+      "items": [
+        {"source": "ガシャーン！", "reference": "Xoảng!", "budget": 12, "require": [["xoảng", "choang", "xoạch", "rầm", "choảng"]]},
+        {"source": "は、はやく鍵閉めてっ。", "reference": "M-mau khóa cửa lại!", "require": [["khóa"], ["mau", "nhanh", "lẹ"]]}
+      ]
+    },
+    {
+      "id": "challenge-named-correction",
+      "context": [["あそこに真紀さんと梓さんがいるよ。", "Maki và Azusa ở đằng kia kìa."]],
+      "items": [
+        {"source": "教えてくれたのは真紀さんじゃなくて梓さん。", "reference": "Azusa mới là người nói cho tôi biết, có phải Maki đâu.", "require": [["maki"], ["azusa"], ["không", "đâu", "mới"]]}
+      ]
+    },
+    {
+      "id": "challenge-english-agency",
+      "items": [
+        {"source": "I did let him touch my shoulder.", "reference": "Tôi có để anh ta chạm vào vai tôi.", "require": [["vai"], ["chạm", "sờ", "đụng"]], "forbid": ["không", "chưa"]},
+        {"source": "I never said he could kiss me.", "reference": "Tôi chưa từng nói là anh ta được hôn tôi.", "require": [["hôn"], ["chưa", "không", "đâu"]]}
+      ]
+    },
+    {
+      "id": "challenge-chinese-conversation",
+      "items": [
+        {"source": "她都走了，你还在等谁？", "reference": "Cô ấy đi rồi, cậu còn đợi ai thế?", "require": [["đi", "rời"], ["đợi", "chờ"], ["ai"]]},
+        {"source": "她答应回来拿伞的。", "reference": "Cô ấy hứa quay lại lấy ô mà.", "require": [["hứa", "nói", "bảo"], ["quay lại", "trở lại", "trở về"], ["ô", "dù"]]}
+      ]
+    },
+    {
+      "id": "challenge-wide-title",
+      "items": [
+        {"source": "ＶＯＬＵＭＥ ３ — １０ ＤＡＹＳ ＢＥＦＯＲＥ", "reference": "TẬP 3 — 10 NGÀY TRƯỚC", "budget": 24, "require": [["3"], ["10"], ["ngày"], ["trước"]]},
+        {"source": "ONE DAY UNTIL THE WEDDING", "reference": "CÒN MỘT NGÀY TỚI ĐÁM CƯỚI", "require": [["một", "1"], ["ngày"], ["cưới", "hôn lễ"]]}
+      ]
+    }
+  ]
+}

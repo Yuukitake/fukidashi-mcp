@@ -1,0 +1,111 @@
+{
+  "training": [
+    {"id":"reason-with-stutter","context":[["返事をしなかった。","Tôi đã không trả lời."]],"pairs":[["何ッで…","Sao lại…"],["な、なんでだよ！","T-tại sao chứ!"],["どうして黙ってたの？","Sao cậu không nói gì?"]]},
+    {"id":"reason-versus-object","pairs":[["な、何だそれ？","C-cái gì thế kia?"],["何でそんなことを？","Sao lại làm vậy?"],["何ッて言った？","Cậu vừa nói gì?"]]},
+    {"id":"instrument-not-reason","context":[["箱が開いたよ。","Mở được cái hộp rồi."]],"pairs":[["何で開けた？","Cậu dùng gì để mở?"],["この鍵で。","Bằng chìa này."]]},
+    {"id":"reason-not-instrument","context":[["開けるなって言っただろ。","Đã bảo đừng mở mà."]],"pairs":[["何で開けた？","Sao cậu lại mở?"],["中が気になって。","Tại tò mò trong đó có gì."]]},
+    {"id":"how-versus-where","pairs":[["ど、どうやって？","L-làm bằng cách nào?"],["どっちから来たの？","Cậu đi từ hướng nào tới?"],["どこまで聞こえた？","Cậu nghe tới đoạn nào rồi?"]]},
+    {"id":"reason-repeated","pairs":[["なんでッ、なんでさ！","Sao, sao lại thế chứ!"],["なして？ほんとのこと言って。","Tại sao? Nói thật đi."],["なーんでそうなるの？","Sao lại thành ra thế này?"]]},
+    {"id":"surprise-and-identity","pairs":[["あれっ、誰だ？","Ủa, ai đấy?"],["だ、誰が来た？","A-ai tới vậy?"],["誰の話だよ？","Cậu đang nói về ai thế?"]]},
+    {"id":"misheard-implied-speaker","pairs":[["…今なんて？","…Vừa nói gì cơ?"],["もう一回だけ。","Thêm một lần thôi."],["聞き間違いか。","Nghe nhầm à?"]]},
+    {"id":"stop-versus-continue","pairs":[["や、やめてよっ！","Đ-đừng mà!"],["やめないでよ。","Đừng dừng lại mà."],["やめんな！","Đừng dừng!"],["やめな！","Dừng lại!"],["やめるの？","Định dừng à?"]]},
+    {"id":"stop-versus-release","pairs":[["い、いや！放して！","K-không! Buông ra!"],["離れないで。","Đừng rời đi."],["放すなよ。","Đừng buông đấy."],["もう放していいよ。","Buông ra được rồi."]]},
+    {"id":"no-dont-and-not-yet","pairs":[["ま、まだだって！","V-vẫn chưa mà!"],["まだ止めるな。","Khoan dừng lại."],["もう止めなきゃ。","Phải dừng thôi."]]},
+    {"id":"do-not-confuse-negative-questions","pairs":[["嫌じゃないの？","Cậu không ghét à?"],["嫌なの？","Cậu không thích à?"],["嫌って言ってない。","Tôi có nói là không thích đâu."]]},
+    {"id":"unfinished-clause-not-new-fact","pairs":[["そ、それは…","C-cái đó…"],["でも、まだ…","Nhưng vẫn chưa…"],["だって、あれは…","Tại vì chuyện đó…"]]},
+    {"id":"deny-identity-not-existence","pairs":[["そいつじゃない。","Có phải người đó đâu."],["オレがやったんじゃない。","Tôi đâu có làm."],["いないって言ってないよ。","Tôi có nói là không có ai đâu."]]},
+    {"id":"implied-no-thanks","context":[["コーヒー、もう一杯いかがですか。","Bạn dùng thêm một tách cà phê không?"]],"pairs":[["結構です。","Dạ thôi, cảm ơn."],["いえ、もう大丈夫です。","Dạ thôi, tôi đủ rồi ạ."]]},
+    {"id":"implied-approval","context":[["この位置でよろしいですか。","Để ở vị trí này được chứ ạ?"]],"pairs":[["結構です。","Thế được rồi ạ."],["それでいいですよ。","Để thế là được rồi."]]},
+    {"id":"permission-versus-resignation","context":[["手をつないでもいい？","Nắm tay được không?"]],"pairs":[["う、うん。いいよ。","Ừ-ừm, được chứ."],["ゆっくりなら。","Miễn là từ từ thôi."]]},
+    {"id":"enough-in-conflict","context":[["言い訳を聞いてくれ。","Nghe tôi giải thích đã."]],"pairs":[["もういい。","Thôi, đủ rồi."],["聞きたくない。","Tôi không muốn nghe."]]},
+    {"id":"its-okay-is-reassurance","context":[["痛かった？ごめん。","Có đau không? Xin lỗi nhé."]],"pairs":[["大丈夫だよ。","Không sao đâu."],["気にしないで。","Đừng bận tâm."]]},
+    {"id":"okay-is-confirmation","context":[["この時間なら来られる？","Giờ này đến được không?"]],"pairs":[["大丈夫だよ。","Giờ đó được."],["その時間で。","Hẹn giờ đó nhé."]]},
+    {"id":"where-exactly","context":[["落としたのはこの辺り。","Tôi làm rơi quanh đây."]],"pairs":[["そこじゃない。","Có phải chỗ đó đâu."],["こっち。ほら。","Bên này. Nè."]]},
+    {"id":"acknowledge-versus-surprise","pairs":[["へえ、そうなんだ。","Ồ, ra vậy."],["ええ、知っています。","Vâng, tôi có biết."],["えぇっ！？知らないの？","Hả!? Cậu không biết à?"]]},
+    {"id":"breath-versus-annoyance","pairs":[["はっ、はぁっ…","Hộc… hộc…"],["はぁ？何言ってんの。","Hả? Cậu nói gì vậy?"],["ふうー、疲れた。","Phù… Mệt quá."]]},
+    {"id":"pain-versus-presence","pairs":[["いったぁ！","Ái, đau!"],["あっ、いたいた。","À, thấy rồi."],["そこ痛っ…！","Á, chỗ đó đau…!"]]},
+    {"id":"affective-sounds","pairs":[["ひゃっ！","Á!"],["うぐっ…","Ư…"],["けほっ、けほっ。","Khụ, khụ."],["ギョッ","Giật mình"]]},
+    {"id":"motion-sounds","pairs":[["ガタンッ","Cạch!"],["バキッ！","Rắc!"],["ぽちゃん","Tõm"],["パタン","Cạch"]]},
+    {"id":"motion-versus-notification","pairs":[["トントン…","Cộc cộc…"],["ピンポーン","Kính coong"],["ザアッ","Ào!"],["ドキッ","Thịch!"]]},
+    {"id":"everyday-go","context":[["終バスが来た。","Xe buýt chuyến cuối tới rồi."]],"pairs":[["い、いくよ！","Đ-đi thôi!"],["一緒に来る？","Đi cùng không?"]]},
+    {"id":"climax-with-context","context":[["もう限界…このまま続けて。","Sắp chịu hết nổi rồi… Cứ tiếp tục đi."]],"pairs":[["い、イくっ…！","S-sắp lên đỉnh…!"],["まだイクな。","Khoan lên đỉnh."]]},
+    {"id":"adult-continue-versus-slow","context":[["痛かったら言って。","Đau thì nói nhé."]],"pairs":[["待って、ゆっくりっ。","Khoan, từ từ thôi."],["もうちょい奥っ…","Sâu thêm chút nữa…"],["そのまま、抜かないで。","Cứ để vậy, đừng rút ra."]]},
+    {"id":"adult-permission-contrast","pairs":[["中はだめだってば。","Đã bảo đừng bắn vào trong mà."],["中に出してもいい？","Bắn vào trong được không?"],["外にして。","Bắn ra ngoài đi."]]},
+    {"id":"adult-elliptical-nouns","pairs":[["おなか…っ♡","Bụng…♡"],["腰っ…！","Eo…!"],["くち、開けて…","Há miệng ra…"]]},
+    {"id":"rough-humor","context":[["冗談に決まってる。","Đùa thôi chứ gì nữa."]],"pairs":[["どんだけエロいんだよｗ","Dâm vừa thôi chứ, haha!"],["バカ言うなｗ","Nói vớ vẩn, haha!"]]},
+    {"id":"laughter-without-letter","pairs":[["やるじゃんｗｗ","Khá đấy, haha!"],["うけるｗ","Buồn cười chết mất, haha!"],["150Wで十分。","150 W là đủ rồi."]]},
+    {"id":"english-short-boundary","pairs":[["Hold up!","Khoan đã!"],["Don't stop now.","Giờ đừng dừng lại."],["Cut it out.","Thôi ngay đi."],["Let go of me.","Buông tôi ra."]]},
+    {"id":"english-elliptical-disbelief","pairs":[["No way…","Không thể nào…"],["What on earth…?","Cái quái gì thế…?"],["You did what?","Cậu đã làm gì cơ?"]]},
+    {"id":"english-decline-with-context","context":[["Want another cup?","Muốn thêm một tách nữa không?"]],"pairs":[["I'm good, thanks.","Thôi, tôi đủ rồi. Cảm ơn."],["No more for me.","Phần tôi thế là đủ rồi."]]},
+    {"id":"english-reassure-with-context","context":[["Did you hit your head?","Cậu có đập đầu không?"]],"pairs":[["I'm good, thanks.","Tôi không sao, cảm ơn."],["It just startled me.","Chỉ hơi giật mình thôi."]]},
+    {"id":"english-indirect-reply","pairs":[["You wish.","Mơ đi."],["Go right ahead.","Cứ làm đi."],["If you say so.","Cậu nói vậy thì biết vậy."]]},
+    {"id":"english-stop-scope","pairs":[["Not there!","Chỗ đó thì không!"],["Not like that.","Đừng làm kiểu đó."],["I'm not done yet.","Tôi vẫn chưa xong."]]},
+    {"id":"english-stutter-and-emphasis","pairs":[["W-wait, what?","K-khoan, gì cơ?"],["N-no, the other one.","K-không, cái còn lại cơ."],["H-here? Really?","Ở-ở đây á? Thật không?"]]},
+    {"id":"chinese-fragments","pairs":[["为、为什么啊？","T-tại sao vậy?"],["不，我不是这个意思。","Không, ý tôi đâu phải vậy."],["别停，继续。","Đừng dừng, tiếp đi."]]},
+    {"id":"chinese-quiet-turn","pairs":[["等等，还没结束。","Khoan, vẫn chưa xong."],["这样就行。","Thế này được rồi."],["还敢说？","Còn dám nói nữa à?"]]}
+  ],
+  "dev": [
+    {"id":"dev-why-contrast","pairs":[["何故そんなに急ぐんだ？","Sao phải vội thế?"],["何を急いで探してる？","Cậu đang vội tìm cái gì?"]]},
+    {"id":"dev-reason-with-break","pairs":[["ど、どうして知って…？","S-sao cậu biết…?"],["何でだっつってんだ。","Tôi hỏi là tại sao cơ mà."]]},
+    {"id":"dev-dont-stop","pairs":[["そこで止めるなって。","Bảo đừng dừng ở đó mà."],["そこで止めろって。","Bảo dừng ở đó mà."]]},
+    {"id":"dev-backchannel","context":[["やれると思う？","Cậu nghĩ mình làm nổi không?"]],"pairs":[["うん、多分ね。","Ừ, chắc là được."],["まあ…ね。","Ừm… chắc vậy."]]},
+    {"id":"dev-dialogue-scope","pairs":[["まだ入っちゃだめ。","Chưa được vào."],["まだ入ってないよ。","Vẫn chưa vào mà."]]},
+    {"id":"dev-sounds","pairs":[["ガチャ","Cạch"],["ひぃっ…！","Á…!"],["ごくっ","Ực"]]},
+    {"id":"dev-keep-agency","pairs":[["何もしてないって！","Đã bảo tôi chẳng làm gì mà!"],["何もするなよ。","Đừng làm gì hết đấy."]]},
+    {"id":"dev-sentence-ending","pairs":[["だ、だからさ…","N-nên là…"],["そうじゃなくて。","Ý tôi đâu phải vậy."]]},
+    {"id":"dev-english-ellipsis","pairs":[["Just a little…","Một chút thôi…"],["That's not it.","Ý tôi đâu phải thế."]]},
+    {"id":"dev-english-implied-subject","pairs":[["Not you too…","Đến cậu cũng thế à…"],["Wait, me?","Khoan, tôi á?"]]}
+  ],
+  "held_out": [
+    {"id":"why-not-what","items":[
+      {"source":"な、なんでなんだ…","reference":"T-tại sao lại thế…","require":[["sao"]]},
+      {"source":"な、なんだそれよ！","reference":"C-cái gì vậy!","require":[["gì"]]}
+    ]},
+    {"id":"voice-instrument","context":[["これ、ずいぶん綺麗に切れたね。","Cái này cắt gọn ghê nhỉ."]],"items":[
+      {"source":"何で切ったの？","reference":"Cậu dùng gì để cắt?","require":[["gì"],["cắt"]],"forbid":["tại sao","vì sao"]}
+    ]},
+    {"id":"voice-motive","context":[["これだけは切るなって言ったのに。","Đã dặn riêng cái này thì đừng cắt rồi mà."]],"items":[
+      {"source":"何で切ったの？","reference":"Sao cậu lại cắt?","require":[["sao"],["cắt"]]}
+    ]},
+    {"id":"direction-contrast","items":[
+      {"source":"と、とめんなよ…。","reference":"Đ-đừng dừng lại…","require":[["đừng","chớ","không được"],["dừng","ngừng"]]},
+      {"source":"と、とめなよ…。","reference":"D-dừng lại đi…","require":[["dừng","ngừng","thôi"]],"forbid":["đừng dừng","đừng ngừng","chớ dừng","không được dừng"]}
+    ]},
+    {"id":"reply-no-pressure","context":[["無理ならやらなくていい。","Nếu không làm nổi thì thôi."]],"items":[
+      {"source":"…できないわけじゃない。","reference":"…Đâu phải không làm được.","require":[["không","đâu"],["làm","thể"]]},
+      {"source":"ただ、今は待って。","reference":"Nhưng giờ đợi chút đã.","require":[["chờ","đợi","khoan"]]}
+    ]},
+    {"id":"whats-that-reaction","items":[
+      {"source":"へ？何それ。","reference":"Hả? Cái gì vậy.","require":[["gì"]]},
+      {"source":"な、なにしたの！？","reference":"C-cậu làm gì vậy!?","require":[["gì"],["làm"]]}
+    ]},
+    {"id":"body-sense","context":[["足がしびれてる。","Chân bị tê rồi."]],"items":[
+      {"source":"あ、いてっ…踏むな。","reference":"Á, đau… đừng giẫm.","require":[["đau","ái","á"],["giẫm","dẫm","đạp"]]},
+      {"source":"ここなら平気？","reference":"Chỗ này thì không sao chứ?","require":[["chỗ","đây"],["sao","ổn","được"]]}
+    ]},
+    {"id":"spoken-false-start","items":[
+      {"source":"あ、あのっ…いや、いい。","reference":"À-à này… thôi, bỏ đi.","require":[["thôi","bỏ","không cần"]]},
+      {"source":"ま、まってってばっ！","reference":"B-bảo đợi đã mà!","require":[["đợi","chờ","khoan"]]}
+    ]},
+    {"id":"spoken-sounds","items":[
+      {"source":"ガタッ","reference":"Cạch!","budget":9,"require":[["cạch","rầm","cộp","bịch","kịch","rắc"]]},
+      {"source":"は、はぁっ…息が。","reference":"Hộc… khó thở quá.","require":[["thở","hơi"]]}
+    ]},
+    {"id":"adult-agency-and-negation","context":[["つらかったらすぐ言って。","Nếu khó chịu thì nói ngay nhé."]],"items":[
+      {"source":"やめてって言ってないっ。","reference":"Em đâu có bảo dừng lại.","require":[["đâu","không"],["dừng","ngừng"],["bảo","nói"]]},
+      {"source":"まだ中はやめて。","reference":"Giờ thì đừng bắn vào trong.","require":[["đừng","chưa","không"],["trong"]]}
+    ]},
+    {"id":"english-intent-not-duration","items":[
+      {"source":"Don't let go yet.","reference":"Khoan buông ra.","require":[["đừng","chưa","khoan"],["buông","thả"]]},
+      {"source":"That's enough for now.","reference":"Tạm thời thế là đủ rồi.","require":[["đủ"],["tạm","giờ","lúc này","hiện"]]}
+    ]},
+    {"id":"english-context-response","context":[["I'll do it for you.","Để tôi làm giúp cậu."]],"items":[
+      {"source":"Don't bother. I got it.","reference":"Thôi khỏi. Tôi tự làm được.","require":[["khỏi","không cần","đừng"],["tôi","tự","được"]]},
+      {"source":"Y-you can let go now.","reference":"G-giờ buông ra được rồi.","require":[["buông","thả"],["được","rồi"]]}
+    ]},
+    {"id":"chinese-distinct-questions","items":[
+      {"source":"怎、怎么了呀？","reference":"S-sao vậy?","require":[["sao","chuyện gì"]]},
+      {"source":"你到底拿了什么？","reference":"Rốt cuộc cậu lấy cái gì?","require":[["gì"],["lấy","cầm"]]}
+    ]}
+  ]
+}
