@@ -10,9 +10,10 @@ default = ["onnx", "cuda"]
 onnx = ["dep:ort"]
 cuda = ["onnx", "ort/cuda"]
 directml = ["onnx", "ort/directml"]
-editor = ["dep:eframe", "dep:egui", "dep:egui_extras", "dep:rfd"]
+editor = ["dep:eframe", "dep:egui", "dep:egui_extras", "dep:rfd", "dep:crossterm"]
 
 [dependencies]
+flate2 = "1"
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -46,6 +47,7 @@ eframe = { version = "0.31", optional = true, default-features = false, features
 egui = { version = "0.31", optional = true }
 egui_extras = { version = "0.31", optional = true, features = ["image"] }
 rfd = { version = "0.15", optional = true }
+crossterm = { version = "0.28", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading"] }

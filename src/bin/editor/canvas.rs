@@ -462,7 +462,9 @@ impl EditorApp {
         };
 
         // Choose the image from the explicit variant picker (default: cleaned).
-        let image_path = match self.canvas.current_variant {
+        let peek = !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_down(egui::Key::Space));
+        let displayed = if peek { Variant::Source } else { self.canvas.current_variant };
+        let image_path = match displayed {
             Variant::Source => Some(page.source_image_path.clone()),
             Variant::Cleaned => Some(page.cleaned_image_path.clone()),
             Variant::Rendered => page.rendered_image_path.clone(),
@@ -473,7 +475,7 @@ impl EditorApp {
             return;
         };
 
-        let variant_key = match self.canvas.current_variant {
+        let variant_key = match displayed {
             Variant::Source => "source",
             Variant::Cleaned => "cleaned",
             Variant::Rendered => "rendered",
@@ -538,10 +540,12 @@ impl EditorApp {
                 egui::Color32::from_rgba_unmultiplied(255, 200, 80, 40)
             } else if bubble.retranslate_requested {
                 egui::Color32::from_rgba_unmultiplied(255, 145, 40, 65)
+            } else if bubble.auto_note.is_some() {
+                egui::Color32::TRANSPARENT
             } else if bubble.flagged {
                 egui::Color32::from_rgba_unmultiplied(255, 90, 90, 40)
             } else {
-                egui::Color32::from_rgba_unmultiplied(80, 200, 255, 32)
+                egui::Color32::TRANSPARENT
             };
             painter.rect_filled(rect, 2.0, fill);
             let is_error_target = self.error_target == Some((self.current_page, idx));
@@ -552,8 +556,10 @@ impl EditorApp {
                     if is_error_target { 3.5_f32 } else { 1.5_f32 },
                     if is_error_target {
                         egui::Color32::from_rgb(255, 95, 45)
+                    } else if bubble.auto_note.is_some() {
+                        egui::Color32::from_rgb(238, 168, 56)
                     } else {
-                        egui::Color32::from_rgb(80, 200, 255)
+                        egui::Color32::from_rgba_unmultiplied(48, 165, 150, 135)
                     },
                 ),
                 StrokeKind::Middle,

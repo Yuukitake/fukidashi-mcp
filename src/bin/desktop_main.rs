@@ -6,9 +6,11 @@ use clap::Parser;
 
 mod desktop_api;
 mod desktop_auto;
+mod desktop_bridge;
 #[path = "desktop_import/mod.rs"]
 mod desktop_import;
 mod desktop_launcher;
+mod desktop_tui;
 mod editor_startup;
 pub(crate) use editor_startup::ExitState;
 pub(crate) const STANDALONE: bool = true;
@@ -25,22 +27,31 @@ struct DesktopCli {
     /// Run OCR and translation for the positional folder.
     #[arg(long)]
     auto: bool,
+    /// Configure a chapter in the terminal before opening the visual editor.
+    #[arg(long, conflicts_with = "auto")]
+    tui: bool,
+    /// Run the newline-delimited JSON desktop bridge.
+    #[arg(long)]
+    bridge: bool,
     /// Print the prepared job path and exit after --auto completes.
     #[arg(long, requires = "auto")]
     prepare_only: bool,
 }
 
 fn main() -> std::process::ExitCode {
+    if std::env::args_os().any(|arg| arg == "--bridge") {
+        return std::process::ExitCode::from(desktop_bridge::run() as u8);
+    }
     let cli = DesktopCli::parse();
     let code = if cli.auto {
         run_headless_auto(cli.project_dir, cli.prepare_only)
     } else {
-        run_standalone(cli.project_dir)
+        run_standalone(cli.project_dir, cli.tui)
     };
     std::process::ExitCode::from(code as u8)
 }
 
-fn run_standalone(project_dir: Option<PathBuf>) -> i32 {
+fn run_standalone(project_dir: Option<PathBuf>, tui: bool) -> i32 {
     let selected = match project_dir {
         Some(path) => path,
         None => match rfd::FileDialog::new()
@@ -50,6 +61,18 @@ fn run_standalone(project_dir: Option<PathBuf>) -> i32 {
             Some(path) => path,
             None => return editor_startup::EXIT_CLOSED,
         },
+    };
+    let selected = if tui && !selected.join("project.json").is_file() {
+        match desktop_tui::launch(selected) {
+            Ok(Some(job)) => job,
+            Ok(None) => return editor_startup::EXIT_CLOSED,
+            Err(error) => {
+                eprintln!("Fukidashi: {error:#}");
+                return editor_startup::EXIT_ERROR;
+            }
+        }
+    } else {
+        selected
     };
     let selected = match std::fs::canonicalize(&selected) {
         Ok(path) if path.is_dir() => path,

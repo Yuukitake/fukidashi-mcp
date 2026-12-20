@@ -1,6 +1,5 @@
 //! Right-hand inspector: per-bubble editing and variant/font controls.
-//! AI-review scaffolding (DrawIssue, issue count, Flag, Preserve, Request Fixes)
-//! has been removed — this is the manual operator QA surface.
+//! Managed review comments stay separate from typeset page content.
 
 use super::EditorApp;
 use eframe::egui::{self, Color32, ComboBox, SidePanel, Slider, Ui};
@@ -104,9 +103,34 @@ impl EditorApp {
                             if ui.button("Cancel missing-dialogue flag").clicked() {
                                 self.cancel_missing_dialogue_flag();
                             }
-                        } else if ui.button("Flag missing dialogue…").clicked() {
+                        } else if ui.button("Annotate region / missing dialogue…").clicked() {
                             self.begin_missing_dialogue_flag();
                         }
+                        ui.collapsing("Chapter comments and flags", |ui| {
+                            let mut jump = None;
+                            egui::ScrollArea::vertical().max_height(185.).show(ui, |ui| {
+                                if let Some(state) = self.state.as_ref() {
+                                    for (pi,page) in state.value["pages"].as_array().into_iter().flatten().enumerate() {
+                                        for key in ["issues","bubbles"] {
+                                            for (i,item) in page[key].as_array().into_iter().flatten().enumerate() {
+                                                let note=item["note"].as_str().unwrap_or("").trim();
+                                                if key=="bubbles" && note.is_empty() && !["retranslate_requested","flagged","problem","needs_review"]
+                                                    .iter().any(|k|item[*k]==true) {continue;}
+                                                let label=if note.is_empty() {item["issue_type"].as_str().unwrap_or("Review bubble")} else {note};
+                                                if ui.link(format!("Page {} · {}",pi+1,label.chars().take(80).collect::<String>())).clicked() {
+                                                    jump=Some((pi,key=="issues",i));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                            if let Some((pi,issue,i))=jump {
+                                self.set_current_page(pi);
+                                self.canvas.selected_issue=issue.then_some(i);
+                                self.canvas.selected=(!issue).then_some((pi,i));
+                            }
+                        });
                     }
                     ui.separator();
                     if !crate::STANDALONE {
@@ -148,16 +172,26 @@ impl EditorApp {
             self.canvas.selected_issue = None;
             return;
         };
-        if issue.origin != "missing-dialogue-flag" {
-            ui.label(format!("Review issue: {}", issue.issue_type));
-            if !issue.note.is_empty() {
-                ui.label(&issue.note);
+        ui.heading("Region review");
+        let mut kind=issue.issue_type.clone();
+        ComboBox::from_id_salt("region_kind").selected_text(&kind).show_ui(ui,|ui| {
+            for k in ["wrong_or_missing_bubble","wrong_translation","leftover_source_text",
+                "text_overflow","damaged_artwork","font_or_layout","custom"] {
+                ui.selectable_value(&mut kind,k.to_owned(),k);
             }
-            return;
+        });
+        let mut note=issue.note.clone();
+        if kind!=issue.issue_type && note.starts_with("Dialogue is missing from this balloon;") {
+            note.clear();
         }
-
-        ui.heading("Missing dialogue");
-        ui.label(&issue.note);
+        ui.label("Operator comment");
+        if ui.text_edit_multiline(&mut note).changed() || kind!=issue.issue_type {
+            if let Some(state)=self.state.as_mut() {
+                state.set_issue_text(page_index,issue_index,"note",Some(note));
+                state.set_issue_type(page_index,issue_index,kind);
+            }
+            self.schedule_save();
+        }
         ui.label("Drag inside the orange box to move it; drag a white handle to resize. Changes save automatically.");
         if let Some(source_ocr) = issue.source_ocr.as_deref() {
             ui.label("Recognized source:");
@@ -172,6 +206,28 @@ impl EditorApp {
                 "Marked rectangle: {:.0}, {:.0} to {:.0}, {:.0}",
                 bbox.x1, bbox.y1, bbox.x2, bbox.y2
             ));
+            if let Some(page) = self.state.as_ref().and_then(|state| state.page(page_index)) {
+                if let Some(action) = self.region_tools.ui(
+                    ui,
+                    page_index,
+                    issue_index,
+                    bbox,
+                    &page.source_image_path,
+                ) {
+                    match action {
+                        super::region_tools::RegionAction::SaveOcr { page, issue, text } => {
+                            self.record_history_before_mutation();
+                            if let Some(state) = self.state.as_mut() {
+                                state.set_issue_text(page, issue, "source_ocr", Some(text));
+                            }
+                            self.schedule_save();
+                        }
+                        super::region_tools::RegionAction::Inpaint { page, issue, bbox } => {
+                            self.begin_region_inpaint(page, issue, bbox);
+                        }
+                    }
+                }
+            }
         }
         ui.horizontal(|ui| {
             if ui.button("Redraw rectangle").clicked() {
@@ -204,6 +260,12 @@ impl EditorApp {
         };
 
         ui.label(format!("Bubble: {}", bubble.id));
+        if let Some(note) = &bubble.auto_note {
+            ui.colored_label(
+                Color32::from_rgb(255, 193, 95),
+                format!("Auto check · {note}"),
+            );
+        }
         if bubble.preserve_source {
             ui.colored_label(
                 Color32::from_rgb(255, 190, 90),
@@ -213,7 +275,10 @@ impl EditorApp {
         ui.separator();
 
         ui.label("Source OCR");
-        if let Some(source_ocr) = bubble.source_ocr.as_deref() {
+        let raw = self.state.as_ref()
+            .and_then(|s| s.value["pages"][page_index]["bubbles"][bubble_index]["source_ocr"].as_str())
+            .filter(|s| !s.trim().is_empty());
+        if let Some(source_ocr) = raw.or(bubble.source_ocr.as_deref()) {
             ui.add(egui::Label::new(source_ocr).selectable(true).wrap());
         } else {
             ui.weak("No source OCR available.");
@@ -253,6 +318,15 @@ impl EditorApp {
         if !crate::STANDALONE {
             // Keep translation QA separate from editing the text: this marker is
             // persisted on the bubble and sent back through the MCP review loop.
+            ui.label("Operator comment");
+            if let Some(state)=self.state.as_mut() {
+                let item=&mut state.value["pages"][page_index]["bubbles"][bubble_index];
+                let mut note=item["note"].as_str().unwrap_or_default().to_owned();
+                if ui.text_edit_multiline(&mut note).changed() {
+                    item["note"]=serde_json::Value::String(note);
+                    self.schedule_save();
+                }
+            }
             ui.horizontal(|ui| {
                 let label = if bubble.retranslate_requested {
                     "Clear re-translation flag"

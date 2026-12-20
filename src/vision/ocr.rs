@@ -3,13 +3,30 @@
 use crate::config;
 #[cfg(feature = "onnx")]
 use crate::vision::detect::Detection;
+
+/// Sensitivity is shared by the desktop and MCP pipelines. Set
+/// FUKIDASHI_OCR_SENSITIVITY to a value in [0, 1]. Higher values admit
+/// weaker detector scores while the default preserves the previous cutoff.
+fn detector_score_threshold() -> f32 {
+    let sensitivity = config::runtime_var("FUKIDASHI_OCR_SENSITIVITY")
+        .ok().and_then(|s| s.parse::<f32>().ok())
+        .filter(|v| v.is_finite()).unwrap_or(0.5).clamp(0.0, 1.0);
+    detector_score_threshold_for(sensitivity)
+}
+
+fn detector_score_threshold_for(sensitivity: f32) -> f32 {
+    0.45 - sensitivity.clamp(0.0, 1.0) * 0.30
+}
 use crate::{
     config::Config,
     domain::Rect,
     error::{FukidashiError, Result},
 };
 #[cfg(feature = "onnx")]
-use image::{DynamicImage, GrayImage, RgbImage, imageops::FilterType};
+use image::{
+    DynamicImage, GrayImage, RgbImage,
+    imageops::{self, FilterType},
+};
 use serde::Serialize;
 #[cfg(feature = "onnx")]
 use sha2::{Digest, Sha256};
@@ -329,6 +346,163 @@ impl OcrEngine {
             slot.set(previous);
             result
         })
+    }
+
+    /// Whether the optional Hayai rereader is available for this engine.
+    #[cfg(feature = "onnx")]
+    pub fn has_hayai_dialogue(&self, config: &Config) -> bool {
+        !self.pipeline.as_ref().is_some_and(|p| p.hayai_load_failed)
+            && hayai::HayaiRecognizer::available(&config.models_dir.join("ocr/hayai-supernova-onnx"))
+    }
+
+    #[cfg(feature = "onnx")]
+    pub fn reread_dialogue(
+        &mut self,
+        config: &Config,
+        crop: &RgbImage,
+        lettering: Option<&RgbImage>,
+        japanese: bool,
+    ) -> Result<Option<DialogueReread>> {
+        let prefer_hayai = self.has_hayai_dialogue(config);
+        let use_manga = japanese && Pipeline::manga_assets_available(config);
+        if !prefer_hayai && !use_manga {
+            return Ok(None);
+        }
+        ensure_runtime(config)?;
+        let pipeline = self.pipeline.get_or_insert_with(Pipeline::default);
+        let dir = config.models_dir.join("ocr/hayai-supernova-onnx");
+        if prefer_hayai {
+            if pipeline.hayai.is_none() {
+                match hayai::HayaiRecognizer::load(config, &dir) {
+                    Ok(recognizer) => {
+                        eprintln!("ocr: Japanese dialogue rechecks use Hayai Supernova INT8");
+                        pipeline.hayai = Some(recognizer);
+                    }
+                    Err(error) => {
+                        eprintln!("ocr: Hayai Supernova unavailable; using Manga OCR Mobile ({error})");
+                        pipeline.hayai_load_failed = true;
+                    }
+                }
+            }
+            if let Some(recognizer) = &mut pipeline.hayai {
+                match recognizer.read(crop) {
+                    Ok((text, confidence)) if !text.trim().is_empty() => {
+                        return Ok(Some(DialogueReread {
+                            text,
+                            confidence,
+                            used_hayai: true,
+                        }));
+                    }
+                    Ok(_) => {}
+                    Err(error) => tracing::debug!(%error, "Hayai reread failed"),
+                }
+            }
+        }
+        if !use_manga {
+            return Ok(None);
+        }
+        let policy = SESSION_POLICY_OVERRIDE.with(Cell::get).unwrap_or_else(|| {
+            if config.prefer_gpu() {
+                SessionPolicy::Cuda
+            } else {
+                SessionPolicy::Cpu
+            }
+        });
+        SESSION_POLICY.with(|slot| {
+            let previous = slot.replace(policy);
+            let result = pipeline
+                .recognize_manga(config, lettering.unwrap_or(crop))
+                .map(|(text, confidence)| Some(DialogueReread {
+                    text,
+                    confidence,
+                    used_hayai: false,
+                }));
+            slot.set(previous);
+            result
+        })
+    }
+
+    /// Read the last two physical lines of a Latin caption with PP-OCR.
+    #[cfg(feature = "onnx")]
+    pub fn reread_english_caption_tail(
+        &mut self,
+        config: &Config,
+        crop: &RgbImage,
+    ) -> Result<Vec<(String, f32)>> {
+        let bounds = Rect {
+            x1: 0.0,
+            y1: 0.0,
+            x2: crop.width() as f32,
+            y2: crop.height() as f32,
+        };
+        let lines = split_dense_prose_lines(crop, bounds);
+        if lines.len() < 3 {
+            return Ok(Vec::new());
+        }
+        ensure_runtime(config)?;
+        let pipeline = self.pipeline.get_or_insert_with(Pipeline::default);
+        lines[lines.len() - 2..]
+            .iter()
+            .map(|&line| {
+                let row = crop_rgb(crop, line)?;
+                pipeline.recognize(config, RecognizerKind::English, &row)
+            })
+            .collect()
+    }
+
+    /// The user's crop already supplies the region. Do not ask the balloon
+    /// detector to find the same missed balloon again.
+    #[cfg(feature = "onnx")]
+    pub fn recognize_selection(&mut self, config: &Config, crop: &RgbImage, path: &Path) -> Result<Vec<OcrRegion>> {
+        let bounds = Rect {x1:0., y1:0., x2:crop.width() as f32, y2:crop.height() as f32};
+        let trimmed = crate::vision::inpaint::balloon_lettering(crop, bounds);
+        let inner = trimmed.map(|r| {
+            image::imageops::crop_imm(crop, r.x1 as u32, r.y1 as u32,
+                (r.x2-r.x1) as u32, (r.y2-r.y1) as u32).to_image()
+        });
+        let crop = inner.as_ref().unwrap_or(crop);
+        let pipeline = self.pipeline.get_or_insert_with(Pipeline::default);
+        pipeline.initialize_text(config)?;
+        let full = Rect {x1:0., y1:0., x2:crop.width() as f32, y2:crop.height() as f32};
+        // DB can fragment an already tight crop into single glyphs. Retain
+        // complete horizontal lines when blank rows clearly separate them.
+        let rows = split_dense_prose_lines(crop,full);
+        let mut boxes = if !rows.is_empty() && rows.len()<=64
+            && rows.iter().all(|r| r.x2-r.x1 > (r.y2-r.y1)*1.4) {
+            rows.into_iter().map(|mut bbox| {
+                let ink = |&x: &u32| (bbox.y1 as u32..bbox.y2 as u32)
+                    .any(|y| crop.get_pixel(x,y).0.iter().all(|&v| v<210));
+                let mut columns=(0..crop.width()).filter(ink);
+                if let Some(left)=columns.next() {
+                    let right=columns.next_back().unwrap_or(left);
+                    let pad=((bbox.y2-bbox.y1)*0.18).max(2.);
+                    bbox.x1=(left as f32-pad).max(0.);
+                    bbox.x2=(right as f32+1.+pad).min(crop.width() as f32);
+                }
+                Detection {bbox,score:1.,label:1}
+            }).collect::<Vec<_>>()
+        } else {
+            pipeline.detect_text(crop)?.into_iter()
+                .map(|(bbox,score)| Detection { bbox, score, label: 1 }).collect::<Vec<_>>()
+        };
+        if boxes.is_empty() {
+            boxes.push(Detection {
+                bbox: full,
+                label:1, score:1.,
+            });
+        }
+        boxes.sort_by(|a,b|a.bbox.y1.total_cmp(&b.bbox.y1).then(a.bbox.x1.total_cmp(&b.bbox.x1)));
+        let prior = pipeline.page_route_prior(config,crop,&boxes)?;
+        boxes.into_iter().enumerate().map(|(i,d)| {
+            let mut line = pipeline.ocr_detection(config,crop,d,None,prior,path,format!("selection-{i}"))?;
+            if let Some(offset) = trimmed {
+                line.bbox.x1 += offset.x1;
+                line.bbox.x2 += offset.x1;
+                line.bbox.y1 += offset.y1;
+                line.bbox.y2 += offset.y1;
+            }
+            Ok(line)
+        }).collect()
     }
 
     /// Run only the detector on a bounded thumbnail.  This is intentionally
@@ -955,6 +1129,16 @@ fn run_lama_session(
 }
 
 #[cfg(feature = "onnx")]
+mod hayai;
+
+#[cfg(feature = "onnx")]
+pub struct DialogueReread {
+    pub text: String,
+    pub confidence: f32,
+    pub used_hayai: bool,
+}
+
+#[cfg(feature = "onnx")]
 #[derive(Debug, Default)]
 struct Pipeline {
     detector: Option<ort::session::Session>,
@@ -964,6 +1148,8 @@ struct Pipeline {
     recognizers: HashMap<RecognizerKind, Recognizer>,
     manga: Option<MangaRecognizer>,
     baberu: Option<BaberuRecognizer>,
+    hayai: Option<hayai::HayaiRecognizer>,
+    hayai_load_failed: bool,
 }
 #[cfg(feature = "onnx")]
 #[derive(Debug)]
@@ -1404,6 +1590,10 @@ impl Pipeline {
             config::ensure_file(&config.detector_model())?;
             self.detector = Some(session(config, &config.detector_model())?);
         }
+        self.initialize_text(config)
+    }
+    fn initialize_text(&mut self, config: &Config) -> Result<()> {
+        ensure_runtime(config)?;
         if self.db.is_none() {
             config::ensure_file(&config.db_model())?;
             self.db = Some(session(config, &config.db_model())?);
@@ -1429,37 +1619,46 @@ impl Pipeline {
     fn recognizer(&mut self, config: &Config, kind: RecognizerKind) -> Result<&mut Recognizer> {
         if let std::collections::hash_map::Entry::Vacant(entry) = self.recognizers.entry(kind) {
             let (model, dict, classes) = match kind {
-                RecognizerKind::Han => (
-                    config
-                        .models_dir
-                        .join("ocr/ppocr-v6-onnx/PP-OCRv6_small_rec.onnx"),
-                    config
-                        .models_dir
-                        .join("ocr/ppocr-v6-onnx/PP-OCRv6_small_rec.txt"),
-                    18710,
-                ),
-                RecognizerKind::Korean => (
-                    config
-                        .models_dir
-                        .join("ocr/ppocr-v5-onnx/korean_PP-OCRv5_rec_mobile_infer.onnx"),
-                    config
-                        .models_dir
-                        .join("ocr/ppocr-v5-onnx/ppocrv5_korean_dict.txt"),
-                    11947,
-                ),
-                RecognizerKind::Latin => (
-                    config
-                        .models_dir
-                        .join("ocr/ppocr-v5-onnx/latin_PP-OCRv5_rec_mobile_infer.onnx"),
-                    config
-                        .models_dir
-                        .join("ocr/ppocr-v5-onnx/ppocrv5_latin_dict.txt"),
-                    504,
-                ),
+                RecognizerKind::Han => {
+                    if let Some((model, dict)) = config.custom_ctc("han") {
+                        (model, dict, 0)
+                    } else {
+                        (
+                            config.models_dir.join("ocr/ppocr-v6-onnx/PP-OCRv6_small_rec.onnx"),
+                            config.models_dir.join("ocr/ppocr-v6-onnx/PP-OCRv6_small_rec.txt"),
+                            18710,
+                        )
+                    }
+                },
+                RecognizerKind::Korean => {
+                    if let Some((model, dict)) = config.custom_ctc("korean") {
+                        (model, dict, 0)
+                    } else {
+                        (
+                            config.models_dir.join("ocr/ppocr-v5-onnx/korean_PP-OCRv5_rec_mobile_infer.onnx"),
+                            config.models_dir.join("ocr/ppocr-v5-onnx/ppocrv5_korean_dict.txt"),
+                            11947,
+                        )
+                    }
+                }
+                RecognizerKind::Latin => {
+                    if let Some((model, dict)) = config.custom_ctc("latin") {
+                        (model, dict, 0)
+                    } else {
+                        (
+                            config.models_dir.join("ocr/ppocr-v5-onnx/latin_PP-OCRv5_rec_mobile_infer.onnx"),
+                            config.models_dir.join("ocr/ppocr-v5-onnx/ppocrv5_latin_dict.txt"),
+                            504,
+                        )
+                    }
+                }
                 RecognizerKind::English => {
                     let model = config.english_model();
                     let dict = config.english_dictionary();
-                    match (model.is_file(), dict.is_file()) {
+                    let custom = config::runtime_var_os(config::ENV_OCR_CUSTOM_EN_MODEL).is_some();
+                    if custom {
+                        (model, dict, 0)
+                    } else { match (model.is_file(), dict.is_file()) {
                         // en_PP-OCRv5_rec_mobile_infer emits 438 classes:
                         // 436 dictionary entries plus CTC blank and space.
                         (true, true) => (model, dict, 438),
@@ -1474,7 +1673,7 @@ impl Pipeline {
                         ),
                         (false, true) => return Err(FukidashiError::MissingAsset { path: model }),
                         (true, false) => return Err(FukidashiError::MissingAsset { path: dict }),
-                    }
+                    }}
                 }
                 RecognizerKind::Manga => {
                     return Err(FukidashiError::RuntimeUnavailable(
@@ -1708,6 +1907,7 @@ impl Pipeline {
         let mut bubbles = Vec::with_capacity(bubble_detections.len());
         let mut text_lines = Vec::new();
         let mut unmatched_text = Vec::new();
+        let reuse_short_reads = config::runtime_var("FUKIDASHI_FAST_BUBBLE_OCR").as_deref() == Ok("1");
         for (index, bubble_detection) in bubble_detections.iter().enumerate() {
             let line_indices = &associations[index];
             let bubble_ocr = if Self::baberu_assets_available(config) {
@@ -1737,6 +1937,27 @@ impl Pipeline {
                         format!("bubble-tmp-{}", index + 1),
                     )?);
                 }
+                continue;
+            }
+            // Only reuse a short, high-confidence reading for a single associated
+            // detection. Copying the full balloon into multiple lines duplicates
+            // dialogue and bypasses the second read of numbers and long text.
+            if reuse_short_reads && line_indices.len() == 1
+                && let Some(region) = bubble_ocr.as_ref()
+                && region.recognizer == RecognizerKind::Baberu.as_str()
+                && reusable_baberu_read(&region.text, region.confidence, bubble_detection.score)
+            {
+                let det = line_detections[line_indices[0]];
+                let mut line = region.clone();
+                line.id = format!("line-tmp-{}-{}", index + 1, line_indices[0] + 1);
+                line.bbox = det.bbox;
+                line.detector_label = det.label;
+                line.detector_confidence = det.score;
+                line.confidence = (det.score * region.confidence / bubble_detection.score).clamp(0.0, 1.0);
+                line.uncertainty = line.uncertainty.max(1.0 - line.confidence);
+                line.vision_correction.bbox = det.bbox;
+                text_lines.push(line);
+                bubbles.push(region.clone());
                 continue;
             }
             let mut line_regions = line_indices
@@ -1861,6 +2082,8 @@ impl Pipeline {
                     let mut promoted = region;
                     promoted.source_language = "en".into();
                     bubbles.push(promoted);
+                } else if is_dialogue_like_cjk_ocr(&region, image.width(), image.height()) {
+                    bubbles.push(region);
                 } else {
                     unmatched_text.push(region);
                 }
@@ -2051,6 +2274,17 @@ impl Pipeline {
                 )?,
             }
         };
+        let (text, rec_conf, route) = if vertical_english_retry_candidate(
+            detection,
+            &script,
+            script_confidence,
+            source,
+            &text,
+        ) {
+            self.retry_rotated_english(config, &crop, &text, rec_conf, route)?
+        } else {
+            (text, rec_conf, route)
+        };
         let source_language = source.map(normalize_language).unwrap_or_else(|| {
             if route == RecognizerKind::Baberu {
                 match page_prior {
@@ -2081,6 +2315,43 @@ impl Pipeline {
                 contract: "source-image-bbox",
             },
         })
+    }
+    fn retry_rotated_english(
+        &mut self,
+        config: &Config,
+        crop: &RgbImage,
+        original_text: &str,
+        original_confidence: f32,
+        original_route: RecognizerKind,
+    ) -> Result<(String, f32, RecognizerKind)> {
+        let baseline = rotated_english_quality(original_text, original_confidence).unwrap_or(0.0);
+        let mut best: Option<(String, f32, f32)> = None;
+        for rotated in [imageops::rotate90(crop), imageops::rotate270(crop)] {
+            let Ok((text, confidence)) = self.recognize(config, RecognizerKind::English, &rotated)
+            else {
+                continue;
+            };
+            let Some(quality) = rotated_english_quality(&text, confidence) else {
+                continue;
+            };
+            if best
+                .as_ref()
+                .is_none_or(|(_, _, previous)| quality > *previous)
+            {
+                best = Some((text, confidence, quality));
+            }
+        }
+        if let Some((text, confidence, quality)) = best
+            && quality >= 0.40
+            && quality > baseline * 1.15
+        {
+            return Ok((text, confidence, RecognizerKind::English));
+        }
+        Ok((
+            original_text.to_owned(),
+            original_confidence,
+            original_route,
+        ))
     }
     fn detect_text(&mut self, image: &RgbImage) -> Result<Vec<(Rect, f32)>> {
         let (data, (h, w)) = db_tensor(image)?;
@@ -2120,6 +2391,45 @@ impl Pipeline {
     }
 
     fn detect_rtdetr(&mut self, image: &RgbImage) -> Result<Vec<Detection>> {
+        const TILE: u32 = 1600;
+        const OVERLAP: u32 = 192;
+        if image.width() > TILE || image.height() > TILE {
+            // Keep whole-page context for large balloons crossing tile seams.
+            let mut all = self.detect_rtdetr_tile(image)?;
+            let step = TILE - OVERLAP;
+            let mut y = 0;
+            loop {
+                let h = TILE.min(image.height() - y);
+                let mut x = 0;
+                loop {
+                    let w = TILE.min(image.width() - x);
+                    let crop = image::imageops::crop_imm(image, x, y, w, h).to_image();
+                    for mut d in self.detect_rtdetr_tile(&crop)? {
+                        // A truncated detection on an interior edge is covered
+                        // by the adjacent crop or the whole-page pass.
+                        if (x > 0 && d.bbox.x1 <= 2.) || (y > 0 && d.bbox.y1 <= 2.)
+                            || (x+w < image.width() && d.bbox.x2 >= w as f32-2.)
+                            || (y+h < image.height() && d.bbox.y2 >= h as f32-2.) {
+                            continue;
+                        }
+                        d.bbox.x1 += x as f32;
+                        d.bbox.x2 += x as f32;
+                        d.bbox.y1 += y as f32;
+                        d.bbox.y2 += y as f32;
+                        all.push(d);
+                    }
+                    if x + w == image.width() { break; }
+                    x = (x + step).min(image.width()-TILE);
+                }
+                if y + h == image.height() { break; }
+                y = (y + step).min(image.height()-TILE);
+            }
+            return dedup_detections(all);
+        }
+        self.detect_rtdetr_tile(image)
+    }
+
+    fn detect_rtdetr_tile(&mut self, image: &RgbImage) -> Result<Vec<Detection>> {
         let resized = DynamicImage::ImageRgb8(image.clone())
             .resize_exact(640, 640, FilterType::CatmullRom)
             .to_rgb8();
@@ -2167,10 +2477,11 @@ impl Pipeline {
             )));
         }
         let mut detections = Vec::new();
+        let threshold = detector_score_threshold();
         for i in 0..labels.shape()[1] {
             let score = scores[[0, i]];
             let label = labels[[0, i]];
-            if !score.is_finite() || score < 0.30 || !matches!(label, 0..=2) {
+            if !score.is_finite() || score < threshold || !matches!(label, 0..=2) {
                 continue;
             }
             let Some(bbox) = (Rect {
@@ -2741,6 +3052,61 @@ fn english_evidence(text: &str) -> f32 {
 }
 
 #[cfg(feature = "onnx")]
+fn vertical_english_retry_candidate(
+    detection: Detection,
+    script: &str,
+    script_confidence: f32,
+    source: Option<&str>,
+    text: &str,
+) -> bool {
+    let width = (detection.bbox.x2 - detection.bbox.x1).max(0.0);
+    let height = (detection.bbox.y2 - detection.bbox.y1).max(0.0);
+    if detection.label == 0 || height < width * 1.25 {
+        return false;
+    }
+    if source
+        .is_some_and(|language| !matches!(normalize_language(language).as_str(), "en" | "latin"))
+    {
+        return false;
+    }
+    if is_japanese_script(script)
+        || strong_japanese_evidence(script, script_confidence)
+        || strong_han_evidence(script, script_confidence)
+        || script.to_ascii_lowercase().starts_with("hangul")
+        || native_script_chars(RecognizerKind::Manga, text) > 0
+        || native_script_chars(RecognizerKind::Korean, text) > 0
+    {
+        return false;
+    }
+    true
+}
+
+#[cfg(feature = "onnx")]
+fn rotated_english_quality(text: &str, confidence: f32) -> Option<f32> {
+    if !confidence.is_finite() || confidence < 0.30 {
+        return None;
+    }
+    let letters = text.chars().filter(char::is_ascii_alphabetic).count();
+    // Pure ASCII alone gives 0.55 even for two fragments of noise.
+    // Allow high-confidence standalone words without requiring a dictionary hit.
+    let word = text.trim_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace());
+    let standalone = confidence >= 0.80
+        && word.len() >= 4
+        && word.bytes().all(|b| b.is_ascii_alphabetic())
+        && word.bytes().any(|b| b"aeiouAEIOU".contains(&b))
+        && word.bytes().any(|b| !b"aeiouAEIOU".contains(&b));
+    let evidence = if standalone {
+        0.85
+    } else {
+        english_evidence(text)
+    };
+    if letters < 2 || evidence <= 0.55 {
+        return None;
+    }
+    Some(confidence.clamp(0.0, 1.0) * (0.5 + 0.5 * evidence))
+}
+
+#[cfg(feature = "onnx")]
 fn db_tensor(image: &RgbImage) -> Result<(Vec<f32>, (usize, usize))> {
     let (h, w, _, _) =
         crate::vision::preprocess::db_dimensions(image.height(), image.width(), 960, "min")?;
@@ -3109,6 +3475,27 @@ fn dominant_script(
     Ok((label.to_string(), c, 1.0 - c))
 }
 #[cfg(feature = "onnx")]
+pub fn validate_ctc_import(config: &Config, model: &Path, dictionary: &Path) -> Result<()> {
+    ensure_runtime(config)?;
+    let chars: Vec<String> = fs::read_to_string(dictionary)?.lines().map(str::to_owned).collect();
+    if chars.is_empty() || chars.iter().any(String::is_empty) {
+        return Err(FukidashiError::InvalidInput("Expected a non-empty UTF-8 dictionary with one entry per line".into()));
+    }
+    let mut graph = session(config,model)?;
+    // Exercise the same dynamic-width input and decoder as normal recognition.
+    for width in [96, 320] {
+        let sample = RgbImage::from_pixel(width,48,image::Rgb([255;3]));
+        let (data,h,w) = pp_tensor(&sample)?;
+        let input = ort::value::Tensor::from_array((vec![1_i64,3,h as i64,w as i64],data)).map_err(ort_error)?;
+        let output = graph.run(ort::inputs![input]).map_err(ort_error)?;
+        let a = output[0].try_extract_array::<f32>().map_err(ort_error)?;
+        let logits = a.as_slice().ok_or_else(|| FukidashiError::TensorContract("Non-contiguous CTC output".into()))?;
+        decode_ctc(logits,a.shape(),&chars)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "onnx")]
 fn decode_ctc(v: &[f32], shape: &[usize], chars: &[String]) -> Result<(String, f32)> {
     if shape.len() != 3 || shape[0] != 1 {
         return Err(FukidashiError::TensorContract(format!(
@@ -3121,12 +3508,16 @@ fn decode_ctc(v: &[f32], shape: &[usize], chars: &[String]) -> Result<(String, f
             "recognizer output has invalid buffer or nonfinite logits".into(),
         ));
     }
-    if c != chars.len() + 2 {
+    let space_index = if c == chars.len() + 2 {
+        Some(c - 1)
+    } else if c == chars.len() + 1 {
+        None
+    } else {
         return Err(FukidashiError::TensorContract(format!(
-            "recognizer class count {c} does not match dictionary {}",
+            "recognizer class count {c} does not match dictionary {} (expected one or two extra CTC classes)",
             chars.len()
         )));
-    }
+    };
     let values_are_probabilities = v.iter().all(|x| (0.0..=1.0).contains(x));
     let (mut text, mut confs, mut prev) = (String::new(), Vec::new(), 0usize);
     for i in 0..t {
@@ -3149,7 +3540,7 @@ fn decode_ctc(v: &[f32], shape: &[usize], chars: &[String]) -> Result<(String, f
             (raw - m).exp() / row.iter().map(|x| (x - m).exp()).sum::<f32>()
         };
         if idx != 0 && idx != prev {
-            if idx == c - 1 {
+            if Some(idx) == space_index {
                 text.push(' ');
                 confs.push(p);
             } else if let Some(ch) = chars.get(idx - 1) {
@@ -3468,10 +3859,49 @@ fn associate_text_lines(bubbles: &[Detection], lines: &[Detection]) -> Vec<Vec<u
 }
 
 #[cfg(feature = "onnx")]
+fn reusable_baberu_read(text: &str, confidence: f32, score: f32) -> bool {
+    score >= 0.85 && confidence >= 0.985 * score
+        && (1..=20).contains(&text.trim().chars().count())
+        && !text.contains(['\n', '\r'])
+        && !text.chars().any(char::is_numeric)
+}
+
+#[cfg(feature = "onnx")]
+/// Promote Japanese dialogue outside balloons while filtering sound effects.
+fn is_dialogue_like_cjk_ocr(region: &OcrRegion, page_width: u32, page_height: u32) -> bool {
+    let text = region.text.trim();
+    if region.confidence < 0.72 || is_credit_or_metadata(text) {
+        return false;
+    }
+    let width = (region.bbox.x2 - region.bbox.x1).max(0.0);
+    let height = (region.bbox.y2 - region.bbox.y1).max(0.0);
+    let page_area = (page_width.max(1) as f32) * (page_height.max(1) as f32);
+    if (width * height) / page_area > 0.20 {
+        return false;
+    }
+    let hiragana_count = text
+        .chars()
+        .filter(|c| ('\u{3040}'..='\u{309f}').contains(c))
+        .count();
+    let kanji_count = text
+        .chars()
+        .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c))
+        .count();
+    let cjk_total = hiragana_count + kanji_count;
+    let has_dialogue_punct = text
+        .chars()
+        .any(|c| "！？!?…。「」『』、".contains(c));
+    // Pure katakana SFX have hiragana_count == 0 and kanji_count == 0.
+    // Require grammatical hiragana + either kanji or dialogue punctuation.
+    hiragana_count >= 2 && cjk_total >= 5 && (kanji_count >= 1 || has_dialogue_punct)
+}
+
+
 fn sort_regions(bubbles: &mut [OcrRegion]) {
     let han_order = bubbles.iter().all(|b| {
         b.recognizer == RecognizerKind::Han.as_str()
             || b.recognizer == RecognizerKind::Manga.as_str()
+            || (b.recognizer == RecognizerKind::Baberu.as_str() && has_japanese_script(&b.text))
     });
     bubbles.sort_by(|a, b| {
         a.bbox
@@ -3486,6 +3916,28 @@ fn sort_regions(bubbles: &mut [OcrRegion]) {
             })
             .then_with(|| a.id.cmp(&b.id))
     });
+    // Group columns using a fixed anchor to keep ordering transitive.
+    if han_order && bubbles.iter().all(|b| {
+        (b.bbox.y2 - b.bbox.y1) > 1.35 * (b.bbox.x2 - b.bbox.x1).max(1.0)
+    }) {
+        let mut start = 0;
+        while start < bubbles.len() {
+            let anchor = bubbles[start].bbox;
+            let mut end = start + 1;
+            while end < bubbles.len() {
+                let r = bubbles[end].bbox;
+                let overlap = (anchor.y2.min(r.y2) - anchor.y1.max(r.y1)).max(0.0);
+                let min_h = (anchor.y2 - anchor.y1).min(r.y2 - r.y1).max(1.0);
+                if overlap / min_h < 0.35 { break; }
+                end += 1;
+            }
+            bubbles[start..end].sort_by(|a,b| b.bbox.x2.total_cmp(&a.bbox.x2)
+                .then_with(|| a.bbox.y1.total_cmp(&b.bbox.y1))
+                .then_with(|| a.id.cmp(&b.id)));
+            start = end;
+        }
+    }
+
 }
 
 #[cfg(feature = "onnx")]
@@ -3767,6 +4219,8 @@ fn deduplicate_prose_regions(regions: &mut Vec<OcrRegion>) {
                 && overlap_over_smaller(region.bbox, existing.bbox) >= 0.50;
             let overlapping_text = overlap_over_smaller(region.bbox, existing.bbox) >= 0.80
                 && prose_text_has_shared_span(&normalized, &existing_normalized, 8);
+            let overlapping_prose_group = (region.recognizer == "prose-group" || existing.recognizer == "prose-group")
+                && overlap_over_smaller(region.bbox, existing.bbox) >= 0.65;
             let embedded_top_label =
                 embedded_top_label(&region, existing, &normalized, &existing_normalized)
                     || embedded_top_label(existing, &region, &existing_normalized, &normalized);
@@ -3776,6 +4230,7 @@ fn deduplicate_prose_regions(regions: &mut Vec<OcrRegion>) {
                 || overlapping_heading
                 || overlapping_metadata
                 || overlapping_text
+                || overlapping_prose_group
                 || embedded_top_label
         });
         if let Some(index) = duplicate {
@@ -4196,6 +4651,25 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(feature = "onnx")]
+    fn fast_read_rejects_risky_bubbles() {
+        assert!(reusable_baberu_read("Wait!", 0.94, 0.95));
+        for text in ["", "90F", "150CM", "one\ntwo", "This is a much longer answer."] {
+            assert!(!reusable_baberu_read(text, 0.94, 0.95));
+        }
+        assert!(!reusable_baberu_read("Wait!", 0.90, 0.95));
+    }
+
+    #[test]
+    fn detector_sensitivity_maps_to_bounded_confidence_cutoffs() {
+        assert!((detector_score_threshold_for(0.0) - 0.45).abs() < 0.0001);
+        assert!((detector_score_threshold_for(0.5) - 0.30).abs() < 0.0001);
+        assert!((detector_score_threshold_for(1.0) - 0.15).abs() < 0.0001);
+        assert_eq!(detector_score_threshold_for(-1.0), detector_score_threshold_for(0.0));
+        assert_eq!(detector_score_threshold_for(2.0), detector_score_threshold_for(1.0));
+    }
+
+    #[test]
     fn heavy_call_recycling_obeys_boundary_and_resets_counter() {
         let mut engine = OcrEngine::default();
         assert!(!engine.finish_heavy_call(2));
@@ -4566,6 +5040,12 @@ mod tests {
                 contract: "source-image-bbox",
             },
         };
+        #[cfg(feature = "onnx")]
+        {
+            assert!(is_dialogue_like_cjk_ocr(&region("これは本当なの？", 0.90), 200, 200));
+            assert!(!is_dialogue_like_cjk_ocr(&region("ドキドキドキ", 0.99), 200, 200));
+            assert!(!is_dialogue_like_cjk_ocr(&region("これは本当なの？", 0.50), 200, 200));
+        }
         assert!(is_sentence_like_latin_ocr(&region(
             "GOT CAUGHT UP IN THIS BUT",
             0.88
@@ -4591,6 +5071,62 @@ mod tests {
     fn auto_english_evidence_prefers_common_words() {
         assert!(english_evidence("Hello world") > english_evidence("Xqv zlm"));
         assert_eq!(script_match(RecognizerKind::English, "Hello"), 2);
+    }
+    #[cfg(feature = "onnx")]
+    #[test]
+    fn rotated_english_retry_is_limited_to_vertical_non_japanese_regions() {
+        let line = Detection {
+            label: 1,
+            bbox: Rect {
+                x1: 10.0,
+                y1: 10.0,
+                x2: 35.0,
+                y2: 110.0,
+            },
+            score: 0.9,
+        };
+        assert!(vertical_english_retry_candidate(
+            line, "Latin", 0.8, None, ""
+        ));
+        assert!(!vertical_english_retry_candidate(
+            line,
+            "Japanese_vert",
+            0.99,
+            None,
+            ""
+        ));
+        assert!(!vertical_english_retry_candidate(
+            line,
+            "Latin",
+            0.8,
+            Some("ja"),
+            ""
+        ));
+        let bubble = Detection { label: 0, ..line };
+        assert!(!vertical_english_retry_candidate(
+            bubble, "Latin", 0.8, None, ""
+        ));
+        let horizontal = Detection {
+            bbox: Rect {
+                x1: 0.0,
+                y1: 0.0,
+                x2: 100.0,
+                y2: 20.0,
+            },
+            ..line
+        };
+        assert!(!vertical_english_retry_candidate(
+            horizontal, "Latin", 0.8, None, ""
+        ));
+    }
+    #[cfg(feature = "onnx")]
+    #[test]
+    fn rotated_english_candidate_requires_confident_linguistic_evidence() {
+        assert!(rotated_english_quality("Hello world", 0.7).is_some());
+        assert!(rotated_english_quality("Xqv zlm", 0.9).is_none());
+        assert!(rotated_english_quality("CUMMING!!", 0.91).is_some());
+        assert!(rotated_english_quality("E AY", 0.99).is_none());
+        assert!(rotated_english_quality("Hello world", 0.2).is_none());
     }
     #[cfg(feature = "onnx")]
     #[test]
@@ -4912,6 +5448,16 @@ mod tests {
         assert_eq!(decode_ctc(&v, &[1, 5, 4], &chars).unwrap().0, "AB");
         v[4 * 4 + 3] = 1.0;
         assert_eq!(decode_ctc(&v, &[1, 5, 4], &chars).unwrap().0, "AB ")
+    }
+    #[cfg(feature = "onnx")]
+    #[test]
+    fn ctc_custom_dictionary_without_space_class() {
+        let chars = vec!["A".into(), "B".into()];
+        let mut v = vec![0.0; 15];
+        for (i, class) in [(0, 1), (1, 1), (2, 0), (3, 2), (4, 0)] {
+            v[i * 3 + class] = 1.0;
+        }
+        assert_eq!(decode_ctc(&v, &[1, 5, 3], &chars).unwrap().0, "AB");
     }
     #[cfg(feature = "onnx")]
     #[test]

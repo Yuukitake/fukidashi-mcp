@@ -1,7 +1,59 @@
 use std::{
     env, fs,
+    collections::HashMap,
     path::{Path, PathBuf},
 };
+
+thread_local! {
+    static RUNTIME_OVERRIDES: std::cell::RefCell<HashMap<String, Option<std::ffi::OsString>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// Read a runtime setting, preferring a scoped per-call override over the
+/// process environment. Mobile FFI uses this to avoid mutating global env.
+pub fn runtime_var_os(name: &str) -> Option<std::ffi::OsString> {
+    RUNTIME_OVERRIDES.with(|overrides| {
+        let overrides = overrides.borrow();
+        if let Some(value) = overrides.get(name) { value.clone() }
+        else { env::var_os(name) }
+    })
+}
+
+pub fn runtime_var(name: &str) -> std::result::Result<String, env::VarError> {
+    match runtime_var_os(name) {
+        Some(value) => value.into_string().map_err(env::VarError::NotUnicode),
+        None => Err(env::VarError::NotPresent),
+    }
+}
+
+/// Run work with thread-local runtime overrides, restoring any outer scope
+/// even if the operation unwinds.
+pub fn with_runtime_overrides<T>(
+    changes: impl IntoIterator<Item = (String, Option<std::ffi::OsString>)>,
+    work: impl FnOnce() -> T,
+) -> T {
+    struct Restore(HashMap<String, Option<Option<std::ffi::OsString>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            RUNTIME_OVERRIDES.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                for (key, value) in self.0.drain() {
+                    if let Some(previous) = value { slot.insert(key, previous); }
+                    else { slot.remove(&key); }
+                }
+            });
+        }
+    }
+    let previous = RUNTIME_OVERRIDES.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let mut previous = HashMap::new();
+        for (key, value) in changes {
+            previous.insert(key.clone(), slot.insert(key, value));
+        }
+        previous
+    });
+    let _restore = Restore(previous);
+    work()
+}
 
 use clap::Args;
 use schemars::JsonSchema;
@@ -30,6 +82,14 @@ pub const ENV_FONT_DIRS: &str = "FUKIDASHI_FONT_DIRS";
 pub const ENV_FONT_PATH: &str = "FUKIDASHI_FONT_PATH";
 /// Optional absolute path to a provisioned gallery-dl executable.
 pub const ENV_GALLERY_DL: &str = "FUKIDASHI_GALLERY_DL";
+pub const ENV_OCR_CUSTOM_EN_MODEL: &str = "FUKIDASHI_OCR_CUSTOM_EN_MODEL";
+pub const ENV_OCR_CUSTOM_EN_DICT: &str = "FUKIDASHI_OCR_CUSTOM_EN_DICT";
+pub const ENV_OCR_CUSTOM_LATIN_MODEL: &str = "FUKIDASHI_OCR_CUSTOM_LATIN_MODEL";
+pub const ENV_OCR_CUSTOM_LATIN_DICT: &str = "FUKIDASHI_OCR_CUSTOM_LATIN_DICT";
+pub const ENV_OCR_CUSTOM_HAN_MODEL: &str = "FUKIDASHI_OCR_CUSTOM_HAN_MODEL";
+pub const ENV_OCR_CUSTOM_HAN_DICT: &str = "FUKIDASHI_OCR_CUSTOM_HAN_DICT";
+pub const ENV_OCR_CUSTOM_KO_MODEL: &str = "FUKIDASHI_OCR_CUSTOM_KO_MODEL";
+pub const ENV_OCR_CUSTOM_KO_DICT: &str = "FUKIDASHI_OCR_CUSTOM_KO_DICT";
 
 const DEFAULT_SESSION_RECYCLE_PAGES: usize = 1;
 const DEFAULT_GPU_MEMORY_LIMIT_MIB: usize = 2_048;
@@ -238,12 +298,23 @@ impl Config {
         self.models_dir.join("ocr/manga-ocr-mobile-onnx/vocab.txt")
     }
     pub fn english_model(&self) -> PathBuf {
+        if let Some(path) = env_path(ENV_OCR_CUSTOM_EN_MODEL) { return absolute_lossy(&path); }
         self.models_dir
             .join("ocr/ppocr-v5-onnx/en_PP-OCRv5_rec_mobile_infer.onnx")
     }
     pub fn english_dictionary(&self) -> PathBuf {
+        if let Some(path) = env_path(ENV_OCR_CUSTOM_EN_DICT) { return absolute_lossy(&path); }
         self.models_dir
             .join("ocr/ppocr-v5-onnx/ppocrv5_en_dict.txt")
+    }
+    pub fn custom_ctc(&self, route: &str) -> Option<(PathBuf, PathBuf)> {
+        let (model, dictionary) = match route {
+            "latin" => (ENV_OCR_CUSTOM_LATIN_MODEL, ENV_OCR_CUSTOM_LATIN_DICT),
+            "han" => (ENV_OCR_CUSTOM_HAN_MODEL, ENV_OCR_CUSTOM_HAN_DICT),
+            "korean" => (ENV_OCR_CUSTOM_KO_MODEL, ENV_OCR_CUSTOM_KO_DICT),
+            _ => return None,
+        };
+        Some((absolute_lossy(&env_path(model)?), absolute_lossy(&env_path(dictionary)?)))
     }
     pub fn baberu_dir(&self) -> PathBuf {
         self.models_dir.join("ocr/baberu-ocr")
@@ -304,7 +375,7 @@ impl Config {
         result
     }
     pub fn provider(&self) -> String {
-        env::var(ENV_PROVIDER)
+        runtime_var(ENV_PROVIDER)
             .ok()
             .and_then(|v| normalize_provider(&v))
             .or_else(|| self.configured_provider.clone())
@@ -314,12 +385,12 @@ impl Config {
         matches!(self.provider().as_str(), "auto" | "cuda" | "gpu")
     }
     pub fn ort_gpu_dependencies_dir(&self) -> PathBuf {
-        env::var_os(ENV_ORT_GPU_DEPS)
+        runtime_var_os(ENV_ORT_GPU_DEPS)
             .map(PathBuf::from)
             .unwrap_or_else(|| self.runtime_dir().join("gpu-deps"))
     }
     pub fn configured_target_language(&self) -> String {
-        env::var(ENV_TARGET_LANGUAGE)
+        runtime_var(ENV_TARGET_LANGUAGE)
             .ok()
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| "vi".to_owned())
@@ -335,7 +406,7 @@ impl Config {
             .saturating_mul(1024 * 1024)
     }
     pub fn retain_stage_sessions(&self) -> bool {
-        env::var(ENV_RETAIN_STAGE_SESSIONS)
+        runtime_var(ENV_RETAIN_STAGE_SESSIONS)
             .ok()
             .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
     }
@@ -540,7 +611,7 @@ fn source_for(primary: &str, secondary: &str, configured: bool) -> String {
 }
 
 fn provider_source(config: &Config) -> String {
-    if let Ok(value) = env::var(ENV_PROVIDER)
+    if let Ok(value) = runtime_var(ENV_PROVIDER)
         && normalize_provider(&value).is_some()
     {
         "environment".to_owned()
@@ -562,7 +633,7 @@ fn font_source(config: &Config) -> String {
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
-    env::var_os(name)
+    runtime_var_os(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
@@ -715,9 +786,11 @@ fn platform_config_dir() -> PathBuf {
             .or_else(|| dirs::home_dir().map(|p| p.join("AppData/Local")))
             .unwrap_or_else(|| PathBuf::from("."))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
-        dirs::config_dir().unwrap_or_else(|| PathBuf::from("."))
+        dirs::config_dir()
+            .or_else(|| dirs::home_dir().map(|home| home.join(".config")))
+            .unwrap_or_else(|| PathBuf::from("."))
     }
 }
 fn platform_config_file() -> PathBuf {
@@ -742,7 +815,7 @@ fn platform_storage_root() -> Option<PathBuf> {
             .or_else(dirs::home_dir)
             .map(|p| p.join("Fukidashi"))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         dirs::data_local_dir()
             .or_else(dirs::home_dir)
@@ -847,7 +920,7 @@ fn platform_font_dirs() -> Vec<PathBuf> {
     dirs
 }
 fn env_usize(name: &str, default: usize) -> usize {
-    env::var(name)
+    runtime_var(name)
         .ok()
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(default)

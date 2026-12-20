@@ -9,7 +9,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -136,6 +136,33 @@ fn manual_clean_engine() -> &'static Mutex<crate::vision::ocr::OcrEngine> {
 
 fn review_file(root: &Path) -> PathBuf {
     root.join(REVIEW_FILE)
+}
+
+/// Read the format chosen for the latest approval. Older reviews retain the
+/// caller's requested format when no explicit choice was recorded.
+pub fn approved_export_format(root: &Path) -> Option<String> {
+    let bytes = fs::read(review_file(root)).ok()?;
+    let review: Value = serde_json::from_slice(&bytes).ok()?;
+    if review["action"] != "approve_export" {
+        return None;
+    }
+    let revision = review["revision"].as_u64()?;
+    let audit = review["audit"].as_array()?;
+    let approval = audit.iter().rposition(|entry| entry["event"] == "approve_export")?;
+    if audit[approval]["revision"].as_u64()? != revision {
+        return None;
+    }
+    for entry in audit[..approval].iter().rev() {
+        if entry["event"] == "approve_export" {
+            break;
+        }
+        if entry["event"] == "export_format_selected" && entry["revision"].as_u64() == Some(revision) {
+            return entry["format"].as_str()
+                .filter(|format| matches!(*format, "cbz" | "pdf" | "both" | "zip"))
+                .map(str::to_owned);
+        }
+    }
+    None
 }
 
 fn review_audit_file(root: &Path) -> PathBuf {
@@ -596,9 +623,22 @@ fn launch_native_editor(
         command.arg("--editor-lease").arg(lease_path);
     }
     command.arg(root_dir);
+    // Keep the GUI off the MCP transport streams.
+    command.stdin(Stdio::null()).stdout(Stdio::null());
     command
         .spawn()
         .with_context(|| format!("launch native editor {}", editor_bin.display()))
+}
+
+fn verify_native_editor_startup(child: &mut Child) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    loop {
+        if let Some(status) = child.try_wait().context("check native editor startup")? {
+            bail!("native editor exited during startup ({status})");
+        }
+        if Instant::now() >= deadline { return Ok(()); }
+        thread::sleep(Duration::from_millis(25));
+    }
 }
 
 enum ManagedEditorLease {
@@ -726,9 +766,14 @@ fn serve_editor_impl(
     track_editor_root(&root_dir);
     let state_path = root_dir.join("project.json");
     let review_path = review_file(&root_dir);
-    let editor_bin = test_launcher
+    let mut editor_bin = test_launcher
         .map(|_| PathBuf::from("fukidashi-editor-test-launcher"))
         .or_else(find_editor_binary);
+    #[cfg(target_os = "linux")]
+    if test_launcher.is_none() && !["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .iter().any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty())) {
+        editor_bin = None;
+    }
     let native_requested = editor_bin.is_some();
     // The registry and the review/lease transition must be one critical
     // section. This mutex is process-local; the filesystem lease below closes
@@ -936,7 +981,7 @@ fn serve_editor_impl(
             )
         };
         match launched {
-            Ok(child) => {
+            Ok(mut child) => {
                 if let Some(lease) = native_lease.take()
                     && let Err(error) = lease.handoff_to_child(child.id())
                 {
@@ -945,23 +990,30 @@ fn serve_editor_impl(
                     let _ = child.wait();
                     return Err(error);
                 }
-                register_native_editor(
-                    root_dir.clone(),
-                    review_state.review_session_id.clone(),
-                    review_state.revision,
-                    child,
-                    lease_path,
-                )?;
-                return Ok(json!({
-                    "editor_kind": "native",
-                    "url": format!("native://{}", root_dir.display()),
-                    "native_binary": editor_bin,
-                    "persistence_path": state_path,
-                    "session_token": Value::Null,
-                    "review_session_id": review_state.review_session_id,
-                    "review_revision": review_state.revision,
-                    "review_path": review_path,
-                }));
+                if test_launcher.is_none() && let Err(error) = verify_native_editor_startup(&mut child) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    remove_editor_lease_if_owner(&lease_path, child.id());
+                    tracing::warn!(%error, "native editor failed startup; using HTTP editor");
+                } else {
+                    register_native_editor(
+                        root_dir.clone(),
+                        review_state.review_session_id.clone(),
+                        review_state.revision,
+                        child,
+                        lease_path,
+                    )?;
+                    return Ok(json!({
+                        "editor_kind": "native",
+                        "url": format!("native://{}", root_dir.display()),
+                        "native_binary": editor_bin,
+                        "persistence_path": state_path,
+                        "session_token": Value::Null,
+                        "review_session_id": review_state.review_session_id,
+                        "review_revision": review_state.revision,
+                        "review_path": review_path,
+                    }));
+                }
             }
             Err(error) => tracing::warn!(%error, "native editor launch failed; using HTTP editor"),
         }
@@ -2868,10 +2920,14 @@ pub(crate) fn page_render_signature(page: &Value) -> Value {
     }
 
     fn removed_signature(value: &Value) -> Value {
-        json!({
+        let mut signature = json!({
             "id": text_field(value.get("id")),
             "bbox": rect_signature(value.get("bbox").or_else(|| value.get("bubble_bbox"))),
-        })
+        });
+        if value["restore_source"] == false {
+            signature["restore_source"] = Value::Bool(false);
+        }
+        signature
     }
 
     fn stroke_signature(value: &Value) -> Value {
@@ -2916,7 +2972,7 @@ pub(crate) fn page_render_signature(page: &Value) -> Value {
                 !bubble_preserve_for_render(bubble) && editor_requested_font_path(bubble).is_none()
             })
         });
-    json!({
+    let mut signature = json!({
         "font_path": if uses_font {
             requested_page_font_path(page)
         } else {
@@ -2925,7 +2981,15 @@ pub(crate) fn page_render_signature(page: &Value) -> Value {
         "bubbles": bubbles,
         "removed_bubbles": removed_bubbles,
         "correction_strokes": correction_strokes,
-    })
+    });
+    let regions: Vec<_> = page["qa_annotations"].as_array().into_iter().flatten()
+        .filter(|a| a["restore_source"] == true || a["clean"] == true)
+        .map(|a| json!([a["x"], a["y"], a["width"], a["height"], a["restore_source"] == true]))
+        .collect();
+    if !regions.is_empty() {
+        signature["correction_regions"] = Value::Array(regions);
+    }
+    signature
 }
 
 fn mark_render_dirty_changes(current: &Value, incoming: &mut Value) {
@@ -3840,7 +3904,8 @@ fn manual_source_repair_regions(
         })
         .filter_map(|bubble| {
             bubble
-                .get("bbox")
+                .get("source_repair_bbox")
+                .or_else(|| bubble.get("bbox"))
                 .cloned()
                 .and_then(|value| serde_json::from_value::<Rect>(value).ok())
                 .and_then(|rect| rect.validate().ok())
@@ -4203,8 +4268,51 @@ fn render_page_locked(
             .filter_map(Value::as_str)
             .map(str::to_owned),
     );
-    let manual_regions = manual_source_repair_regions(bubbles, &removed_ids, &replaced_handoff_ids);
+    let mut manual_regions = manual_source_repair_regions(bubbles, &removed_ids, &replaced_handoff_ids);
+    let annotations = page.and_then(|p| p["qa_annotations"].as_array());
+    let mut repair_boxes: Vec<Rect> = bubbles.iter()
+        .filter_map(|b| serde_json::from_value(b.get("source_repair_bbox")?.clone()).ok())
+        .collect();
+    // Old tombstones always restored source art. New ones can explicitly
+    // keep the cleaned background instead. Restoration is a reversible layer.
+    let mut restorations: Vec<_> = removed_bubbles.iter()
+        .filter(|r| r["restore_source"] != false && r.is_object())
+        .cloned().collect();
+    let is_correction = |n: &Value| n["clean"] == true || n["restore_source"] == true;
+    if let Some(notes) = annotations.filter(|a| a.iter().any(is_correction)) {
+        let (width, height) = crate::domain::image_dimensions_guessed(&source_image)?;
+        for note in notes.iter().filter(|n| is_correction(n)) {
+            let number = |key: &str| note[key].as_f64().map(|v| v as f32);
+            let (Some(x), Some(y), Some(w), Some(h)) =
+                (number("x"), number("y"), number("width"), number("height")) else {
+                bail!("Missing coordinates in clean annotation");
+            };
+            let rect = Rect {
+                x1: x * width as f32, y1: y * height as f32,
+                x2: (x+w) * width as f32, y2: (y+h) * height as f32,
+            }.clip(width as f32,height as f32).ok_or_else(|| anyhow!("Invalid clean annotation"))?;
+            if note["restore_source"] == true {
+                restorations.push(json!({"bbox": rect}));
+                continue;
+            }
+            repair_boxes.push(rect);
+            if !manual_regions.iter().any(|r| rects_match(*r,rect)) {
+                manual_regions.push(rect);
+            }
+        }
+    }
     if !manual_regions.is_empty() {
+        #[cfg(feature = "onnx")]
+        if !repair_boxes.is_empty() {
+            let rgb = crate::domain::open_image_guessed(&source_image)?.to_rgb8();
+            for region in &mut manual_regions {
+                if repair_boxes.iter().any(|r| rects_match(*r, *region))
+                    && let Some(ink) = crate::vision::inpaint::balloon_lettering(&rgb, *region)
+                {
+                    *region = ink;
+                }
+            }
+        }
         // A newly added editor bubble may cover prose that the detector missed.
         // Clean those source pixels through the same managed LaMa crop path
         // used by strict translation before applying any Vietnamese text.  The
@@ -4273,15 +4381,13 @@ fn render_page_locked(
         .filter(|bubble| bubble_preserve_for_render(bubble))
         .cloned()
         .collect::<Vec<_>>();
-    if !strokes.is_empty() && bubbles.is_empty() {
+    restorations.extend(preserved_bubbles);
+    if !strokes.is_empty() && bubbles.is_empty() && removed_bubbles.is_empty() {
         bail!(
             "legacy page is missing saved typeset data; import or recover its bubbles before applying brush and rendering"
         );
     }
-    let (source, corrected_cleaned) = if strokes.is_empty()
-        && removed_bubbles.is_empty()
-        && preserved_bubbles.is_empty()
-    {
+    let (source, corrected_cleaned) = if strokes.is_empty() && restorations.is_empty() {
         (cleaned.clone(), None)
     } else {
         let mut corrected = if strokes.is_empty() {
@@ -4291,13 +4397,11 @@ fn render_page_locked(
         } else {
             apply_correction_strokes(&cleaned, &strokes)?
         };
-        if !removed_bubbles.is_empty() || !preserved_bubbles.is_empty() {
+        if !restorations.is_empty() {
             let original = crate::domain::open_image_guessed(&source_image)
                 .with_context(|| format!("read source image {}", source_image.display()))?
                 .to_rgb8();
-            let mut source_preservations = removed_bubbles.clone();
-            source_preservations.extend(preserved_bubbles.iter().cloned());
-            restore_source_bubbles(&mut corrected, &original, &source_preservations)?;
+            restore_source_bubbles(&mut corrected, &original, &restorations)?;
         }
         let output = cleaned
             .parent()
@@ -4907,6 +5011,21 @@ mod tests {
     use image::{Rgb, RgbImage};
     use tempfile::tempdir;
 
+    #[test]
+    fn native_editor_startup_rejects_immediate_exit() {
+        let mut child = spawn_exited_test_editor();
+        assert!(verify_native_editor_startup(&mut child).is_err());
+    }
+
+    #[test]
+    fn native_editor_startup_accepts_running_child() {
+        let mut child = spawn_test_editor();
+        let result = verify_native_editor_startup(&mut child);
+        let _ = child.kill();
+        let _ = child.wait();
+        result.unwrap();
+    }
+
     fn test_managed_job() -> (tempfile::TempDir, PathBuf, Value) {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("job.json"), b"{}").expect("write managed job marker");
@@ -5182,6 +5301,17 @@ mod tests {
             *image::open(&clean).unwrap().to_rgb8().get_pixel(8, 8),
             Rgb([12, 34, 56])
         );
+    }
+
+    #[test]
+    fn repairs_use_original_lettering_position_after_moving_text() {
+        let regions = manual_source_repair_regions(
+            &[json!({"id":"old","manual":true,"translation":"Hả?","source_text":"HUH?",
+                "bbox":{"x1":80,"x2":99,"y1":1,"y2":25},
+                "source_repair_bbox":{"x1":2,"x2":21,"y1":1,"y2":25}})],
+            &Default::default(), &Default::default());
+        assert_eq!(regions.len(),1);
+        assert_eq!(regions[0].x1,2.0);
     }
 
     #[test]
@@ -6184,6 +6314,21 @@ mod tests {
             }),
         );
         assert_eq!(null_legacy["pages"][0]["render_dirty"], false);
+    }
+
+    #[test]
+    fn restoration_flags_invalidate_only_visual_changes() {
+        let mut page = json!({"removed_bubbles":[{"id":"sfx","bbox":{"x1":1,"y1":2,"x2":5,"y2":6}}]});
+        let old = page_render_signature(&page);
+        page["removed_bubbles"][0]["restore_source"] = json!(true);
+        assert_eq!(old, page_render_signature(&page));
+        page["removed_bubbles"][0]["restore_source"] = json!(false);
+        let cleaned = page_render_signature(&page);
+        assert_ne!(old, cleaned);
+        page["qa_annotations"] = json!([{"note":"SFX","x":0.1,"y":0.2,"width":0.2,"height":0.3}]);
+        assert_eq!(cleaned, page_render_signature(&page));
+        page["qa_annotations"][0]["restore_source"] = json!(true);
+        assert_ne!(cleaned, page_render_signature(&page));
     }
 
     #[test]

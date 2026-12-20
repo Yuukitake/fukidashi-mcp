@@ -1,2 +1,8 @@
 Fukidashi MCP
 Copyright 2026 Fukidashi MCP contributors.
+
+Selected OCR, editor and series-lore improvements adapted from loeuf237's
+Fukidashi MCP fork, commit b7f35ced77c62eb5a15dc399826cf94cb990da61.
+
+The optional Hayai Supernova INT8 integration uses the Hayai OCR model and
+ONNX input/output format from https://github.com/NopeNopeGuy/hayai-ocr.

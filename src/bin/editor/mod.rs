@@ -12,6 +12,7 @@ pub mod canvas;
 pub mod gallery;
 pub mod inspector;
 pub mod render;
+pub mod region_tools;
 pub mod state;
 pub mod toolbar;
 
@@ -150,6 +151,7 @@ pub struct EditorApp {
     undo_history: VecDeque<serde_json::Value>,
     redo_history: VecDeque<serde_json::Value>,
     pending_history: Option<serde_json::Value>,
+    region_tools: region_tools::RegionTools,
 }
 
 const MAX_OPERATOR_HISTORY: usize = 64;
@@ -441,6 +443,7 @@ impl EditorApp {
             undo_history: VecDeque::new(),
             redo_history: VecDeque::new(),
             pending_history: None,
+            region_tools: region_tools::RegionTools::default(),
         })
     }
 
@@ -710,6 +713,20 @@ impl EditorApp {
 
     fn refresh_cached_pages(&mut self) {
         self.start_operation(EditorOperationKind::RefreshCachedPages);
+    }
+
+    fn begin_region_inpaint(&mut self, page: usize, _issue: usize, bbox: fukidashi_mcp::domain::Rect) {
+        if self.operation.is_some() {
+            self.error_message = Some("Wait for the current editor operation before inpainting.".into());
+            return;
+        }
+        self.record_history_before_mutation();
+        let added = self.state.as_mut().is_some_and(|state| state.add_clean_annotation(page, bbox));
+        if added {
+            self.save_and_render();
+        } else {
+            self.error_message = Some("Could not add the inpaint region.".into());
+        }
     }
 
     fn start_operation(&mut self, kind: EditorOperationKind) {
@@ -1094,6 +1111,18 @@ impl EditorApp {
         }
     }
 
+    fn approve_as(&mut self, format: &str) {
+        // start_operation clones the review synchronously. Only the worker's
+        // successful approval should commit this choice to the audit trail.
+        self.review.audit.push(serde_json::json!({
+            "event": "export_format_selected",
+            "format": format,
+            "revision": self.review.revision,
+        }));
+        self.approve_and_export();
+        self.review.audit.pop();
+    }
+
     fn approve_and_export(&mut self) {
         if let Some(action) = self.review.action.as_deref() {
             self.error_message = Some(format!(
@@ -1336,18 +1365,27 @@ impl EditorApp {
                         {
                             self.set_active_tool(canvas::ActiveTool::AddText);
                         }
-                        egui::Key::OpenBracket
+                        egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3
+                            if !text_focus && !operation_active && modifiers.is_none() => {
+                            self.cancel_drag();
+                            self.canvas.current_variant = match key {
+                                egui::Key::Num1 => canvas::Variant::Source,
+                                egui::Key::Num2 => canvas::Variant::Cleaned,
+                                _ => canvas::Variant::Rendered,
+                            };
+                        }
+                        egui::Key::OpenBracket | egui::Key::Minus
                             if tool_shortcuts_allowed(text_focus)
                                 && !operation_active
-                                && *modifiers == egui::Modifiers::NONE =>
+                                && !modifiers.command && !modifiers.alt =>
                         {
                             self.canvas.brush_radius =
                                 adjust_brush_radius(self.canvas.brush_radius, -4.0);
                         }
-                        egui::Key::CloseBracket
+                        egui::Key::CloseBracket | egui::Key::Plus | egui::Key::Equals
                             if tool_shortcuts_allowed(text_focus)
                                 && !operation_active
-                                && *modifiers == egui::Modifiers::NONE =>
+                                && !modifiers.command && !modifiers.alt =>
                         {
                             self.canvas.brush_radius =
                                 adjust_brush_radius(self.canvas.brush_radius, 4.0);
@@ -2416,7 +2454,8 @@ fn native_review_feedback(state: &serde_json::Value) -> Vec<serde_json::Value> {
                         "page": page_index,
                         "issue_type": "wrong_translation",
                         "origin": "retranslate-flag",
-                        "note": "Please provide a fresh translation for this bubble; the operator cannot supply a correction.",
+                        "note": bubble["note"].as_str().filter(|s| !s.trim().is_empty())
+                            .unwrap_or("Please provide a fresh translation for this bubble; the operator cannot supply a correction."),
                         "corrected_text": null,
                     });
                     if let Some(id) = bubble.get("id").and_then(serde_json::Value::as_str) {
@@ -2453,7 +2492,8 @@ fn native_review_feedback(state: &serde_json::Value) -> Vec<serde_json::Value> {
                         .get("problem")
                         .and_then(serde_json::Value::as_bool)
                         .unwrap_or(false);
-                if !flagged {
+                if !flagged && (bubble["retranslate_requested"] == true
+                    || bubble["note"].as_str().is_none_or(|s|s.trim().is_empty())) {
                     continue;
                 }
                 let mut item = serde_json::json!({
@@ -2916,6 +2956,18 @@ mod tests {
     }
 
     #[test]
+    fn operator_comments_survive_retranslation_and_plain_notes() {
+        let input=serde_json::json!({"pages":[{"bubbles":[
+            {"id":"a","retranslate_requested":true,"note":"Use the polite form"},
+            {"id":"b","note":"Keep this name"}
+        ]}]});
+        let feedback=native_review_feedback(&input);
+        assert_eq!(feedback.len(),2);
+        assert_eq!(feedback[0]["note"],"Use the polite form");
+        assert_eq!(feedback[1]["note"],"Keep this name");
+    }
+
+    #[test]
     fn native_request_fixes_serializes_flagged_bubbles_and_issues() {
         let feedback = native_review_feedback(&serde_json::json!({
             "pages": [{
@@ -3056,7 +3108,7 @@ mod tests {
         std::fs::remove_dir(&project_path).unwrap();
         std::fs::rename(&backup_path, &project_path).unwrap();
         app.context = Some(Context::default());
-        app.approve_and_export();
+        app.approve_as("both");
         wait_for_operation(&mut app);
 
         assert_eq!(app.review.action.as_deref(), Some("approve_export"));
@@ -3065,6 +3117,7 @@ mod tests {
         let persisted = read_review(&job_dir).unwrap();
         assert_eq!(persisted.action.as_deref(), Some("approve_export"));
         assert_eq!(persisted.status, "approved");
+        assert_eq!(fukidashi_mcp::editor::approved_export_format(&job_dir).as_deref(), Some("both"));
     }
 
     #[test]
@@ -3762,6 +3815,18 @@ impl eframe::App for EditorApp {
 
         // Lazy-load icon textures on first frame.
         if self.icon_textures.is_empty() {
+            if crate::STANDALONE {
+                ctx.style_mut(|s| {
+                    s.visuals = egui::Visuals::dark();
+                    s.visuals.panel_fill = egui::Color32::from_rgb(26, 32, 40);
+                    s.visuals.extreme_bg_color = egui::Color32::from_rgb(13, 18, 24);
+                    s.visuals.override_text_color = Some(egui::Color32::from_rgb(222, 231, 238));
+                    s.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(46, 58, 70);
+                    s.visuals.selection.bg_fill = egui::Color32::from_rgb(26, 101, 94);
+                    s.spacing.button_padding = egui::vec2(9.0, 5.0);
+                    s.spacing.item_spacing = egui::vec2(8.0, 6.0);
+                });
+            }
             self.icon_textures = toolbar::load_icons(ctx);
         }
 
@@ -3770,7 +3835,10 @@ impl eframe::App for EditorApp {
         // Top bar: branding + approve + Ctrl+S hint + dirty indicator + notify toast.
         egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(format!("Fukidashi · {}", self.job_dir.display()));
+                ui.strong(egui::RichText::new("FUKIDASHI").color(egui::Color32::from_rgb(117,230,200)));
+                let name=self.job_dir.file_name().unwrap_or_default().to_string_lossy();
+                let title=name.split("--").next().unwrap_or(&name);
+                ui.label(title.chars().take(28).collect::<String>()).on_hover_text(self.job_dir.display().to_string());
                 ui.separator();
 
                 // Tool options (context-sensitive, right of the separator).
@@ -3864,12 +3932,22 @@ impl eframe::App for EditorApp {
                         self.request_fixes();
                     }
                 }
-                if ui
-                    .add_enabled(!operation_active, egui::Button::new("Approve & Export"))
-                    .clicked()
-                {
-                    self.approve_and_export();
-                }
+                ui.add_enabled_ui(!operation_active, |ui| {
+                    ui.menu_button("Approve & Export", |ui| {
+                        for (label, format) in [
+                            ("Use default format", ""),
+                            ("CBZ", "cbz"),
+                            ("PDF", "pdf"),
+                            ("CBZ and PDF", "both"),
+                            ("ZIP", "zip"),
+                        ] {
+                            if ui.button(label).clicked() {
+                                self.approve_as(format);
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                });
                 if ui
                     .add_enabled(
                         !operation_active,

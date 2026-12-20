@@ -61,34 +61,8 @@ fn preferences_path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("fukidashi").join("desktop.json"))
 }
 
-fn validate_api_settings(settings: &Settings) -> anyhow::Result<()> {
-    let endpoint = settings.endpoint.trim();
-    let (scheme, remainder) = endpoint
-        .split_once("://")
-        .ok_or_else(|| anyhow::anyhow!("Endpoint must start with http:// or https://"))?;
-    anyhow::ensure!(
-        scheme == "http" || scheme == "https",
-        "Endpoint must use http or https"
-    );
-    anyhow::ensure!(
-        !endpoint.contains('?') && !endpoint.contains('#'),
-        "Endpoint cannot contain a query string or fragment"
-    );
-    let authority = remainder.split('/').next().unwrap_or_default();
-    anyhow::ensure!(
-        !authority.is_empty() && !authority.contains('@'),
-        "Endpoint must not include URL userinfo or embedded credentials"
-    );
-    anyhow::ensure!(
-        !authority.chars().any(char::is_whitespace),
-        "Endpoint host cannot contain whitespace"
-    );
-    anyhow::ensure!(!settings.model.trim().is_empty(), "Model name is required");
-    anyhow::ensure!(
-        settings.model.len() <= 256 && !settings.model.chars().any(char::is_control),
-        "Model name is invalid"
-    );
-    Ok(())
+pub(crate) fn validate_api_settings(settings: &Settings) -> anyhow::Result<()> {
+    crate::desktop_api::validate_api_settings(settings)
 }
 
 fn save_preferences(settings: &Settings) -> anyhow::Result<()> {

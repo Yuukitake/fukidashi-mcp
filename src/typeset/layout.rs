@@ -1106,6 +1106,22 @@ fn inset_rect(rect: Rect, padding: f32) -> Result<Rect> {
     Ok(safe)
 }
 
+// Keep French punctuation attached to its preceding word across line breaks.
+fn sticky_french_punctuation(tokens: &[String], legal: &mut [bool]) {
+    for i in 1..tokens.len() {
+        if matches!(tokens[i].as_str(), "?" | "!" | ";" | ":" | "»")
+            && matches!(tokens[i - 1].as_str(), " " | "\u{00a0}" | "\u{202f}")
+        {
+            legal[i] = false;
+            legal[i - 1] = false;
+        }
+        if tokens[i - 1] == "«" && matches!(tokens[i].as_str(), " " | "\u{00a0}" | "\u{202f}") {
+            legal[i] = false;
+            legal[i + 1] = false;
+        }
+    }
+}
+
 fn fit_at_size(
     shaper: &impl TextShaper,
     text: &str,
@@ -1146,6 +1162,7 @@ fn fit_at_size(
             legal[index] = true;
         }
     }
+    sticky_french_punctuation(&tokens, &mut legal);
     let n = tokens.len();
     let (cx, cy) = placement_center;
     let (a, b) = (
@@ -1243,6 +1260,7 @@ fn long_prose_break_data(text: &str) -> (Vec<String>, Vec<bool>) {
             legal[index] = true;
         }
     }
+    sticky_french_punctuation(&tokens, &mut legal);
     (tokens, legal)
 }
 
@@ -1638,4 +1656,15 @@ fn available_width(
     }
     let _ = cx;
     Ok(result)
+}
+
+#[cfg(test)]
+mod french_break_tests {
+    use super::long_prose_break_data;
+    #[test]
+    fn french_punctuation_stays_with_words() {
+        let (_, breaks) = long_prose_break_data("Bonjour ! Salut ?");
+        assert!(!breaks[7] && !breaks[8]);
+        assert!(!breaks[15] && !breaks[16]);
+    }
 }

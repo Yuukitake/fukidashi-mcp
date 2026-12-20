@@ -76,11 +76,51 @@ impl EditorApp {
                                 );
                             }
                             if flagged {
-                                ui.painter().circle_filled(
-                                    rect.right_top(),
-                                    6.0,
-                                    egui::Color32::RED,
-                                );
+                                let notes: Vec<_> = page
+                                    .bubbles
+                                    .iter()
+                                    .filter_map(|b| b.auto_note.as_deref())
+                                    .collect();
+                                let manual = page
+                                    .bubbles
+                                    .iter()
+                                    .filter(|b| {
+                                        b.auto_note.is_none()
+                                            && (b.flagged || b.problem || b.retranslate_requested)
+                                    })
+                                    .count();
+                                let mut tip = Vec::new();
+                                for (count, label, color, offset) in [
+                                    (
+                                        notes.len(),
+                                        "Auto checks",
+                                        egui::Color32::from_rgb(255, 193, 95),
+                                        0.0,
+                                    ),
+                                    (
+                                        manual,
+                                        "Review flags",
+                                        egui::Color32::from_rgb(255, 120, 115),
+                                        23.0,
+                                    ),
+                                ] {
+                                    if count == 0 {
+                                        continue;
+                                    }
+                                    let center =
+                                        rect.right_top() + egui::vec2(-13.0, 13.0 + offset);
+                                    ui.painter().circle_filled(center, 10.5, color);
+                                    ui.painter().text(
+                                        center,
+                                        egui::Align2::CENTER_CENTER,
+                                        count.to_string(),
+                                        egui::FontId::proportional(12.0),
+                                        egui::Color32::BLACK,
+                                    );
+                                    tip.push(format!("{label} · {count}"));
+                                }
+                                tip.extend(notes.iter().take(6).map(|n| n.to_string()));
+                                response.clone().on_hover_text(tip.join("\n"));
                             }
                             if has_issues {
                                 ui.painter().circle_filled(

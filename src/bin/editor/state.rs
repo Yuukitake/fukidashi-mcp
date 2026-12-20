@@ -87,10 +87,38 @@ pub struct BubbleView {
     pub font_size: Option<f32>,
     pub padding: Option<f32>,
     pub flagged: bool,
+    pub auto_note: Option<String>,
     pub retranslate_requested: bool,
     pub problem: bool,
     pub preserve_source: bool,
     pub render_dirty: bool,
+}
+
+fn auto_note(page: &serde_json::Value, b: &serde_json::Value) -> Option<String> {
+    if b["flagged"] != true || b["auto_flagged"] == false || b["retranslate_requested"] == true {
+        return None;
+    }
+    if b["auto_flagged"] != true && (!page["desktop_auto"].is_object() || b["needs_review"] != true)
+    {
+        return None;
+    }
+    let mut reasons = Vec::new();
+    if b["preserve_source"] == true {
+        reasons.push("Original kept".to_owned());
+    }
+    if let Some(c) = b["confidence"].as_f64().filter(|c| *c < 0.72) {
+        reasons.push(format!("OCR {:.0}%", c * 100.0));
+    }
+    if b["kind"] == "unmatched_text" {
+        reasons.push("Outside detected bubble".to_owned());
+    }
+    if let Some(notes) = b["auto_review"].as_array() {
+        reasons.extend(notes.iter().filter_map(|n| n.as_str().map(str::to_owned)));
+    }
+    if reasons.is_empty() {
+        reasons.push("Check text layout".to_owned());
+    }
+    Some(reasons.join(" · "))
 }
 
 fn source_ocr_for_display(bubble: &serde_json::Value) -> Option<String> {
@@ -195,6 +223,7 @@ impl EditorState {
             .map(|arr| {
                 arr.iter()
                     .map(|b| BubbleView {
+                        auto_note: auto_note(page, b),
                         id: b
                             .get("id")
                             .and_then(|v| v.as_str())
@@ -590,6 +619,7 @@ impl EditorState {
         self.bubble_mut(page_index, bubble_index, |bubble| {
             if let Some(obj) = bubble.as_object_mut() {
                 obj.insert("flagged".to_owned(), serde_json::Value::Bool(flagged));
+                obj.insert("auto_flagged".to_owned(), serde_json::Value::Bool(false));
             }
         });
         // Flagging does not dirty the render (it is advisory), so reverse the
@@ -994,6 +1024,35 @@ impl EditorState {
                 }
             }
         }
+    }
+
+    pub(crate) fn add_clean_annotation(&mut self, page_index: usize, bbox: Rect) -> bool {
+        if bbox.validate().is_err() { return false; }
+        let Some(page_view) = self.page(page_index) else { return false; };
+        let Ok((width,height)) = fukidashi_mcp::domain::image_dimensions_guessed(&page_view.source_image_path) else { return false; };
+        if width == 0 || height == 0 { return false; }
+        let annotation = serde_json::json!({
+            "x": bbox.x1 / width as f32,
+            "y": bbox.y1 / height as f32,
+            "width": (bbox.x2-bbox.x1) / width as f32,
+            "height": (bbox.y2-bbox.y1) / height as f32,
+            "clean": true,
+            "kind": "inpaint"
+        });
+        let Some(page) = self.value.get_mut("pages").and_then(serde_json::Value::as_array_mut)
+            .and_then(|pages| pages.get_mut(page_index)) else { return false; };
+        let Some(object) = page.as_object_mut() else { return false; };
+        let annotations = object.entry("qa_annotations".to_owned()).or_insert_with(|| serde_json::Value::Array(Vec::new()));
+        let Some(annotations) = annotations.as_array_mut() else { return false; };
+        if !annotations.iter().any(|v| {
+            v.get("clean").and_then(serde_json::Value::as_bool)==Some(true)
+                && v.get("x").and_then(serde_json::Value::as_f64).is_some_and(|x|(x-bbox.x1 as f64/width as f64).abs()<0.0001)
+                && v.get("y").and_then(serde_json::Value::as_f64).is_some_and(|y|(y-bbox.y1 as f64/height as f64).abs()<0.0001)
+        }) {
+            annotations.push(annotation);
+        }
+        self.mark_page_dirty(page_index);
+        true
     }
 
     pub(crate) fn set_issue_type(

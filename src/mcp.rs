@@ -25,7 +25,7 @@ use crate::{
     ingress::{PullChapterRequest, SearchMangaRequest},
     workflow::{
         PendingPage, ScopeSpec, Workflow, emit_page_progress, format_page_progress,
-        page_progress_json,
+        matched_lore, page_progress_json,
     },
 };
 
@@ -1667,6 +1667,7 @@ fn strict_item_json(item: &SavedTranslationItem) -> serde_json::Value {
         "source_language": item.source_language,
         "confidence": item.confidence,
         "bbox": item.bbox,
+        "estimated_character_budget": item.bbox.and_then(crate::domain::character_budget),
         "correction_applied": item.correction_applied,
         "status": item.status,
         "keep_source": item.keep_source,
@@ -1712,6 +1713,39 @@ fn extract_tool_json(
 
 fn strict_response_items(items: &[SavedTranslationItem]) -> Vec<serde_json::Value> {
     items.iter().map(strict_item_json).collect()
+}
+
+fn previous_dialogue(analysis: &serde_json::Value) -> Vec<serde_json::Value> {
+    let mut lines = analysis["translation_handoff"]["items"].as_array().into_iter().flatten().rev()
+        .filter(|v| v["keep_source"] != true)
+        .filter_map(|v| {
+            let translation = v["translation"].as_str()?.trim();
+            if translation.is_empty() { return None; }
+            let source = v["source_text"].as_str().unwrap_or_default();
+            Some(serde_json::json!({
+                "source":source.chars().take(400).collect::<String>(),
+                "translation":translation.chars().take(400).collect::<String>()
+            }))
+        }).take(6).collect::<Vec<_>>();
+    lines.reverse();
+    lines
+}
+
+#[test]
+fn page_guidance_keeps_recent_dialogue_and_relevant_terms() {
+    let entries=(0..8).map(|n|serde_json::json!({"translation":n.to_string(),"keep_source":n==5})).collect::<Vec<_>>();
+    let lines=previous_dialogue(&serde_json::json!({"translation_handoff":{"items":entries}}));
+    assert_eq!(lines.len(),6);
+    assert_eq!(lines[0]["translation"],"1");
+    assert_eq!(lines[5]["translation"],"7");
+    let matched=matched_lore(&serde_json::json!({
+        "characters":[{"id":"alice","names":["Alice"]}],
+        "pronouns":[{"speaker":"alice","addressee":"bob","pair":"I/you"}],
+        "glossary":[{"source":"tea"},{"source":"he"}]
+    }),"ALICE brings the tea.");
+    assert_eq!(matched["pronouns"].as_array().unwrap().len(),1);
+    assert_eq!(matched["glossary"].as_array().unwrap().len(),1);
+    assert_eq!(crate::domain::character_budget(Rect{x1:0.,y1:0.,x2:150.,y2:135.}),Some(40));
 }
 
 fn japanese_prose_char_count(text: &str) -> usize {
@@ -2373,7 +2407,11 @@ fn translation_is_unchanged(
     translation: &str,
     target: Option<&str>,
 ) -> bool {
-    is_vietnamese_target(target)
+    target.is_some_and(|language| {
+        let language = language.trim().to_ascii_lowercase();
+        !language.is_empty()
+            && !matches!(language.split(['-', '_', ' ']).next(), Some("en" | "english" | "auto"))
+    })
         && is_english_prose(&item.source_language, &item.source_text)
         && normalized_source_text(&item.source_text) == normalized_source_text(translation)
 }
@@ -2632,6 +2670,15 @@ impl FukidashiServer {
                 "required_ids": ids,
             },
         });
+        let text = items.iter().map(|i|i.source_text.as_str()).collect::<Vec<_>>().join("\n");
+        value["matched_lore"] = matched_lore(&value["lore"], &text);
+        let context = if pending.page_number > 1 {
+            let path = pending.job_dir.join("pages")
+                .join(format!("{:04}",pending.page_number-1)).join("analysis.json");
+            read_saved_analysis(&self.workflow,&path).ok()
+                .map(|page| previous_dialogue(&page)).unwrap_or_default()
+        } else { Vec::new() };
+        value["previous_dialogue"] = serde_json::Value::Array(context);
         if !auto_preserved_items.is_empty() {
             value["warnings"] = serde_json::json!([{
                 "code": "auto_preserved_unrepresented_text",
@@ -3145,7 +3192,7 @@ impl FukidashiServer {
                 if translation_is_unchanged(&items[*index], text, claim.target_language.as_deref())
                 {
                     return Err(FukidashiError::InvalidInput(format!(
-                        "translation id {id:?} is unchanged source-language prose; provide a Vietnamese translation or keep_source=true explicitly"
+                        "translation id {id:?} is unchanged source-language prose; provide a translation or keep_source=true explicitly"
                     )));
                 }
                 text.to_owned()
@@ -5635,11 +5682,11 @@ impl FukidashiServer {
     where
         F: FnOnce(&str) -> Result<(), FukidashiError>,
     {
-        if !matches!(req.format.as_str(), "zip" | "epub" | "html_monolith") {
+        if !matches!(req.format.as_str(), "zip" | "epub" | "html_monolith" | "cbz" | "pdf" | "both") {
             return json_result(
                 &serde_json::json!({
                     "protocol": "review-v1",
-                    "error": "format must be zip, epub, or html_monolith"
+                    "error": "format must be zip, epub, html_monolith, cbz, pdf, or both"
                 }),
                 true,
             );
@@ -6394,6 +6441,8 @@ impl FukidashiServer {
         // The actual export path re-reads the authoritative review while
         // holding the writer lease. This also covers the compact wait result,
         // which intentionally does not carry the full audit trail.
+        // An explicit standalone fukidashi_export call keeps its own format.
+        let format = crate::editor::approved_export_format(&project_dir).unwrap_or(format);
         let export = self
             .export(Parameters(ExportRequest {
                 project_dir: project_dir.display().to_string(),
@@ -6427,7 +6476,7 @@ impl FukidashiServer {
 
     #[tool(
         name = "fukidashi_review_and_export",
-        description = "Serve the managed local editor, open it in the platform default browser, and keep this single MCP call pending until the user submits review. Return actionable feedback when fixes are requested; after explicit approval automatically export the requested format (default zip). The server owns the review session and exact managed paths."
+        description = "Serve the managed local editor, open it in the platform default browser, and keep this single MCP call pending until the user submits review. Return actionable feedback when fixes are requested; after explicit approval export the chosen format (cbz, pdf, both, zip, epub, html_monolith; default zip). The server owns the review session and exact managed paths."
     )]
     pub async fn review_and_export(
         &self,
@@ -6606,7 +6655,7 @@ impl FukidashiServer {
 
     #[tool(
         name = "fukidashi_retranslation_submit",
-        description = "Submit a fresh translation for one reviewed item. For an existing bubble, pass job_id, zero-based page, bubble_id, expected_current_translation, and translation. For missing-dialogue feedback, pass job_id, page, bbox as {x1,y1,x2,y2}, [x1,y1,x2,y2], or flat numeric x1,y1,x2,y2 fields, plus translation; region/bounds/rect are accepted aliases. First call fukidashi_retranslation_source with the same coordinates to inspect/OCR the original-source crop, then optionally pass source_ocr or corrected source_text. If the flagged region overlaps an existing empty bubble, the server fills that bubble instead of adding a duplicate; otherwise it adds a manual bubble. It then cleans/typesets against the original page. Optionally pass the original export format (zip, epub, or html_monolith). The tool rejects stale or unflagged items and rolls back the page artifacts on render failure."
+        description = "Submit a fresh translation for one reviewed item. For an existing bubble, pass job_id, zero-based page, bubble_id, expected_current_translation, and translation. For missing-dialogue feedback, pass job_id, page, bbox as {x1,y1,x2,y2}, [x1,y1,x2,y2], or flat numeric x1,y1,x2,y2 fields, plus translation; region/bounds/rect are accepted aliases. First call fukidashi_retranslation_source with the same coordinates to inspect/OCR the original-source crop, then optionally pass source_ocr or corrected source_text. If the flagged region overlaps an existing empty bubble, the server fills that bubble instead of adding a duplicate; otherwise it adds a manual bubble. It then cleans/typesets against the original page. Optionally pass the original export format (zip, epub, html_monolith, cbz, pdf, or both). The tool rejects stale or unflagged items and rolls back the page artifacts on render failure."
     )]
     pub async fn retranslation_submit(
         &self,
@@ -6622,9 +6671,9 @@ impl FukidashiServer {
             if req
                 .format
                 .as_deref()
-                .is_some_and(|format| !matches!(format, "zip" | "epub" | "html_monolith"))
+                .is_some_and(|format| !matches!(format, "zip" | "epub" | "html_monolith" | "cbz" | "pdf" | "both"))
             {
-                anyhow::bail!("format must be zip, epub, or html_monolith");
+                anyhow::bail!("format must be zip, epub, html_monolith, cbz, pdf, or both");
             }
             let job = self.workflow.resolve_managed_job_id(&req.job_id)?;
             // Hold the same cross-process lease as editor saves/renders from
@@ -7256,7 +7305,7 @@ impl FukidashiServer {
     }
     #[tool(
         name = "fukidashi_export",
-        description = "Export an ordered local project as zip, epub, or standalone html."
+        description = "Export an ordered local project as cbz, pdf, both (CBZ and PDF), zip, epub, or html_monolith."
     )]
     pub async fn export(&self, Parameters(req): Parameters<ExportRequest>) -> CallToolResult {
         let project_dir = match path(&req.project_dir) {
@@ -7293,9 +7342,9 @@ impl FukidashiServer {
                 true,
             );
         }
-        if !matches!(req.format.as_str(), "zip" | "epub" | "html_monolith") {
+        if !matches!(req.format.as_str(), "zip" | "epub" | "html_monolith" | "cbz" | "pdf" | "both") {
             return json_result(
-                &serde_json::json!({"error":"format must be zip, epub, or html_monolith"}),
+                &serde_json::json!({"error":"format must be zip, epub, html_monolith, cbz, pdf, or both"}),
                 true,
             );
         }
@@ -7415,6 +7464,20 @@ mod tests {
             OcrRegion, PageAnalysis, TranslationHandoff, TranslationItem, VisionCorrection,
         },
     };
+
+    #[test]
+    fn unchanged_english_prose_is_rejected_for_other_languages() {
+        let item = SavedTranslationItem {
+            id: "1".into(), kind: "dialogue".into(), preserve_by_default: false,
+            source_text: "Please come back tomorrow.".into(), source_language: "en".into(),
+            confidence: 0.9, bbox: None, correction_applied: false, status: "ready".into(),
+            translation: None, keep_source: false, needs_review: false,
+        };
+        assert!(translation_is_unchanged(&item, &item.source_text, Some("fr")));
+        assert!(translation_is_unchanged(&item, &item.source_text, Some("Vietnamese")));
+        assert!(!translation_is_unchanged(&item, &item.source_text, Some("en-US")));
+        assert!(!translation_is_unchanged(&item, "Revenez demain.", Some("fr")));
+    }
 
     #[test]
     fn preflight_manifest_classifies_prose_and_skip_pages() {

@@ -133,7 +133,9 @@ While Fukidashi's vision core (RT-DETR, LaMa inpainting, OCR, typesetting, and d
 
 Prefer a completely offline pipeline with zero network requests? Wire **local LLMs** (via Ollama, vLLM, or llama.cpp) directly into your harness:
 
-* **Recommended Minimum**: Models in the **20B+ parameter class** for Japanese manga idioms and vertical reading nuances (`gpt-oss:20B`, `gemma-4:26B`).
+Fukidashi's 1.8B Vietnamese and 7B multilingual GGUF checkpoints can use llama.cpp's OpenAI-compatible API. The desktop requests one translation per bubble and retries malformed batches. Use the 7B checkpoint when dialogue depends heavily on slang, names, or context.
+
+Use [`scripts/mt_pilot.py`](scripts/mt_pilot.py) on Colab to compare Vietnamese checkpoints against the same manga dialogue, OCR noise, and caption cases. The probe measures batch validity and checks individual translations for expected details. Read the paired outputs to assess voice and meaning.
 
 ---
 
@@ -283,7 +285,7 @@ When chapter processing completes, Fukidashi triggers the native **Fukidashi Edi
 * **Fast Chapter Review**: Virtualized page thumbnails, direct page-number navigation, dirty-page markers, and page-level cached rendering keep large chapters responsive.
 * **Undo, Redo & Autosave**: Review edits persist automatically; use `Ctrl+Z` / `Ctrl+Y` to step through changes and `Ctrl+S` to save and render.
 * **Translator Feedback**: Flag missing dialogue or request fixes from the editor, then return that review feedback to the translation agent.
-* **Approve & Export**: Approve the reviewed chapter; the MCP export supports ZIP, EPUB, or standalone HTML (`html_monolith`).
+* **Approve & Export** offers CBZ, PDF, both, or ZIP. MCP also supports EPUB and standalone HTML (`html_monolith`). For both books use `format: "both"` and read `output_paths` for the CBZ and PDF, in that order.
 
 ### Standalone desktop launcher
 
@@ -316,6 +318,8 @@ For headless import and preparation, pass the image folder positionally with `--
 ```bash
 FUKIDASHI_API_KEY=... fukidashi-desktop --auto --prepare-only /path/to/images
 ```
+
+The desktop importer reads an authored `lore.json` beside the chapter images. A chapter can also inherit its parent series' lore when the parent contains an empty `.fuki-series` file. Chapter lore takes precedence. Desktop translation uses this context for names, forms of address, terminology, and ambiguous dialogue.
 
 ---
 
@@ -359,8 +363,11 @@ models/
 └── ocr/
     ├── baberu-ocr/ (vision_int4, decoder_prefill, decoder_step, vocab)
     ├── manga-ocr-mobile-onnx/
+    ├── hayai-supernova-onnx/ (optional desktop dialogue rechecks)
     └── ppocr-v5-onnx / ppocr-v6-onnx
 ```
+
+Install **Hayai Supernova** from the desktop model manager to re-read weak Japanese dialogue and handwriting on the CPU. Without the pack, the desktop uses Manga OCR Mobile for those rechecks when available.
 
 </details>
 
@@ -375,3 +382,9 @@ models/
   * *Comic Neue* — SIL Open Font License 1.1.
   * *Noto Sans Symbols 2* — SIL Open Font License 1.1 (Unicode symbol/emoji fallback).
   * Chinese, Korean, and Japanese glyphs use configured or installed system CJK fonts when available.
+
+### Series lore and model bundles
+
+For MCP jobs arranged as `Series/Chapter 01`, `Series/Chapter 02`, create an empty `Series/.fuki-series` before saving lore. Chapters without local lore inherit the series cache on first read. Local lore takes precedence. Removing the marker stops subsequent sharing and keeps local copies intact. Use a separate parent for each series.
+
+On Linux, run `python3 scripts/package_models.py models-linux.tar.gz` with Python 3.10+ to build a model archive using the size and SHA-256 pins in the Qt catalog. An optional second argument specifies the root of an already downloaded model tree. The tagged release workflow also creates this archive when the repository variable `FUKIDASHI_PACKAGE_MODELS` is set to `1`. Check each model's distribution terms before publishing.

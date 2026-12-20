@@ -12,6 +12,15 @@ pub struct Rect {
     pub y2: f32,
 }
 
+/// Soft layout hint for horizontal lettering at the editor's default size.
+/// Never truncate a translation to enforce this estimate.
+pub fn character_budget(rect: Rect) -> Option<usize> {
+    let rect = rect.validate().ok()?;
+    let columns = ((rect.x2 - rect.x1) * 0.80 / 12.).floor().max(1.);
+    let rows = ((rect.y2 - rect.y1) * 0.80 / 27.).floor().max(1.);
+    Some((columns * rows).clamp(3., 1000.) as usize)
+}
+
 impl Rect {
     pub fn validate(self) -> Result<Self> {
         if ![self.x1, self.y1, self.x2, self.y2]

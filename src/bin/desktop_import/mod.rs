@@ -21,7 +21,7 @@ pub fn import_folder(source: &Path) -> Result<PathBuf> {
     import_folder_into(source, &config.jobs_dir())
 }
 
-fn import_folder_into(source: &Path, jobs_root: &Path) -> Result<PathBuf> {
+pub(crate) fn import_folder_into(source: &Path, jobs_root: &Path) -> Result<PathBuf> {
     let source = fs::canonicalize(source)
         .with_context(|| format!("resolve image folder {}", source.display()))?;
     if !source.is_dir() {
@@ -78,6 +78,7 @@ fn import_folder_into(source: &Path, jobs_root: &Path) -> Result<PathBuf> {
         .collect();
 
     let workflow = fukidashi_mcp::workflow::Workflow::new(jobs_root.clone())?;
+    let lore = workflow.read_import_lore(&source).context("read import lore")?;
     let registration = workflow.import_ingress_files(
         source_name,
         &source,
@@ -118,6 +119,9 @@ fn import_folder_into(source: &Path, jobs_root: &Path) -> Result<PathBuf> {
         });
         fukidashi_mcp::editor::atomic_json_save(&job_dir.join("project.json"), &project)
             .context("write imported project manifest")?;
+        if let Some(lore) = &lore {
+            workflow.write_lore(&job_dir, lore).context("save imported lore")?;
+        }
         Ok(())
     })();
 
@@ -136,6 +140,29 @@ mod tests {
     use super::*;
     use image::{ImageFormat, Rgb, RgbImage};
     use serde_json::Value;
+
+    #[test]
+    fn imports_series_lore_and_prefers_chapter_lore() {
+        let temp = tempfile::tempdir().unwrap();
+        let series = temp.path().join("series");
+        let chapter = series.join("chapter");
+        let jobs = temp.path().join("jobs");
+        fs::create_dir_all(&chapter).unwrap();
+        RgbImage::from_pixel(24, 32, Rgb([255, 255, 255]))
+            .save(chapter.join("page.png"))
+            .unwrap();
+        fs::write(series.join(".fuki-series"), "").unwrap();
+        fs::write(series.join("lore.json"), r#"{"characters":["Yuki"]}"#).unwrap();
+
+        let first = import_folder_into(&chapter, &jobs).unwrap();
+        let workflow = fukidashi_mcp::workflow::Workflow::new(jobs.clone()).unwrap();
+        assert_eq!(workflow.read_lore(&first).unwrap()["characters"][0]["id"], "yuki");
+
+        fs::write(chapter.join("lore.json"), r#"{"characters":["Mika"]}"#).unwrap();
+        let second = import_folder_into(&chapter, &jobs).unwrap();
+        assert_eq!(workflow.read_lore(&second).unwrap()["characters"][0]["id"], "mika");
+        assert_eq!(workflow.read_lore(&first).unwrap()["characters"][0]["id"], "yuki");
+    }
 
     #[test]
     fn imports_copies_in_natural_order_then_renders_and_exports() {

@@ -67,6 +67,15 @@ jobs:
           $hash = (Get-FileHash "release-assets/$archive" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $archive" | Set-Content -NoNewline "release-assets/$archive.sha256"
 
+      - name: Package verified Linux models
+        if: runner.os == 'Linux' && vars.FUKIDASHI_PACKAGE_MODELS == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="fukidashi-models-${GITHUB_REF_NAME}-linux.tar.gz"
+          python3 scripts/package_models.py "release-assets/$archive"
+          (cd release-assets && sha256sum "$archive" > "$archive.sha256")
+
       - name: Upload platform package
         uses: actions/upload-artifact@v4
         with:

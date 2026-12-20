@@ -535,19 +535,61 @@ impl Workflow {
         &self.root
     }
 
+    /// Resolve optional lore associated with the original imported folder.
+    /// Chapter lore takes precedence over an opted-in series lore file/cache.
+    pub fn read_import_lore(&self, source_dir: &Path) -> Result<Option<serde_json::Value>> {
+        let source = fs::canonicalize(source_dir)
+            .with_context(|| format!("resolve import source {}", source_dir.display()))?;
+        if !source.is_dir() {
+            bail!("import source is not a directory: {}", source.display());
+        }
+        let chapter = source.join(LORE_FILE_NAME);
+        if let Some(value) = read_optional_lore_file(&chapter)? {
+            return Ok(Some(value));
+        }
+        let Some(series) = source.parent() else {
+            return Ok(None);
+        };
+        let marker = series.join(".fuki-series");
+        let metadata = match fs::symlink_metadata(&marker) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("inspect {}", marker.display())),
+        };
+        if !metadata.is_file() || is_reparse_point(&metadata) {
+            bail!("series marker is not a regular file: {}", marker.display());
+        }
+        let sidecar = series.join(LORE_FILE_NAME);
+        if let Some(value) = read_optional_lore_file(&sidecar)? {
+            return Ok(Some(value));
+        }
+        read_optional_lore_file(&self.series_lore_cache_path(series))
+    }
+
+    /// Desktop selections may also come from a standalone editor project.
+    pub fn read_desktop_lore(&self, job: &Path) -> Result<serde_json::Value> {
+        if manifest_path(job).is_file() || legacy_manifest_path(job).is_file() {
+            self.read_lore(job)
+        } else {
+            Ok(self.read_import_lore(job)?.unwrap_or_else(default_lore_value))
+        }
+    }
+
     /// Read the canonical job lore, returning an empty valid template when a
     /// job has not received client-authored context yet.
     pub fn read_lore(&self, job: &Path) -> Result<serde_json::Value> {
         let job = self.resolve_managed_job_path(&job.to_string_lossy())?;
         let path = job.join(LORE_FILE_NAME);
-        if !path.is_file() {
-            return Ok(default_lore_value());
+        if let Some(value) = read_optional_lore_file(&path)? {
+            return Ok(value);
         }
-        let value: serde_json::Value = serde_json::from_slice(
-            &fs::read(&path).with_context(|| format!("read lore {}", path.display()))?,
-        )
-        .with_context(|| format!("parse lore {}", path.display()))?;
-        validate_lore_value(value)
+        if let Some(shared) = self.series_lore_path_for_job(&job)
+            && let Ok(Some(value)) = read_optional_lore_file(&shared)
+        {
+            atomic_json(&path, &value)?;
+            return Ok(value);
+        }
+        Ok(default_lore_value())
     }
 
     /// Validate and atomically persist client-authored lore in the selected
@@ -556,7 +598,34 @@ impl Workflow {
         let job = self.resolve_managed_job_path(&job.to_string_lossy())?;
         let value = validate_lore_value(value.clone())?;
         atomic_json(&job.join(LORE_FILE_NAME), &value)?;
+        if let Some(shared) = self.series_lore_path_for_job(&job) {
+            if let Some(parent) = shared.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            atomic_json(&shared, &value)?;
+        }
         Ok(value)
+    }
+
+    fn series_lore_path_for_job(&self, job: &Path) -> Option<PathBuf> {
+        let manifest = load_manifest(job).ok()?;
+        let series = manifest.source_dir.parent()?.canonicalize().ok()?;
+        series
+            .join(".fuki-series")
+            .is_file()
+            .then(|| self.series_lore_cache_path(&series))
+    }
+
+    fn series_lore_cache_path(&self, series: &Path) -> PathBuf {
+        let mut hash = Sha256::new();
+        hash.update(series.to_string_lossy().as_bytes());
+        let digest = format!("{:x}", hash.finalize());
+        self.root
+            .parent()
+            .unwrap_or(&self.root)
+            .join("cache")
+            .join("series-lore")
+            .join(format!("{digest}.json"))
     }
 
     /// Return the server-owned per-page paths for a registered source image.
@@ -2607,6 +2676,66 @@ fn default_lore_value() -> serde_json::Value {
     .expect("default lore serializes")
 }
 
+fn read_optional_lore_file(path: &Path) -> Result<Option<serde_json::Value>> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| format!("inspect lore {}", path.display()));
+        }
+    };
+    if !metadata.is_file() || is_reparse_point(&metadata) {
+        bail!("lore is not a regular file: {}", path.display());
+    }
+    let file = fs::File::open(path)
+        .with_context(|| format!("read lore {}", path.display()))?;
+    let value = serde_json::from_reader(std::io::BufReader::new(file))
+        .with_context(|| format!("parse lore {}", path.display()))?;
+    validate_lore_value(value)
+        .map(Some)
+        .with_context(|| format!("validate lore {}", path.display()))
+}
+
+/// Select lore entries with a name, character ID, or source term in the dialogue.
+pub fn matched_lore(lore: &serde_json::Value, text: &str) -> serde_json::Value {
+    let text = text.to_lowercase();
+    let mentions = |name: &str| {
+        let name = name.trim().to_lowercase();
+        if name.is_empty() {
+            return false;
+        }
+        if !name.is_ascii() {
+            return text.contains(&name);
+        }
+        text.match_indices(&name).any(|(index, _)| {
+            !text[..index].chars().next_back().is_some_and(char::is_alphanumeric)
+                && !text[index + name.len()..].chars().next().is_some_and(char::is_alphanumeric)
+        })
+    };
+    let characters = lore["characters"]
+        .as_array().into_iter().flatten()
+        .filter(|character| {
+            character["names"].as_array().into_iter().flatten()
+                .filter_map(|name| name.as_str()).any(mentions)
+        })
+        .take(32).collect::<Vec<_>>();
+    let pronouns = lore["pronouns"]
+        .as_array().into_iter().flatten()
+        .filter(|pronoun| {
+            ["speaker", "addressee"].iter().any(|key| {
+                pronoun[*key].as_str().is_some_and(|id| {
+                    mentions(id) || characters.iter().any(|character| character["id"] == id)
+                })
+            })
+        })
+        .take(32).collect::<Vec<_>>();
+    let glossary = lore["glossary"]
+        .as_array().into_iter().flatten()
+        .filter(|entry| entry["source"].as_str().is_some_and(mentions))
+        .take(64).collect::<Vec<_>>();
+    json!({"characters": characters, "pronouns": pronouns, "glossary": glossary})
+}
+
 fn validate_lore_value(value: serde_json::Value) -> Result<serde_json::Value> {
     let object = value
         .as_object()
@@ -4501,6 +4630,36 @@ mod tests {
     use super::*;
     use image::{Rgba, RgbaImage};
     use tempfile::tempdir;
+
+    #[test]
+    fn series_lore_requires_marker_and_local_lore_wins() {
+        let dir = tempdir().unwrap();
+        let series = dir.path().join("series");
+        let chapter = series.join("chapter");
+        std::fs::create_dir_all(&chapter).unwrap();
+        let source = chapter.join("page.png");
+        RgbaImage::from_pixel(16, 16, Rgba([255, 255, 255, 255]))
+            .save(&source).unwrap();
+        let workflow = Workflow::new(dir.path().join("jobs")).unwrap();
+        let registration = workflow.register_analysis(&source, None).unwrap();
+        assert!(workflow.series_lore_path_for_job(&registration.job_dir).is_none());
+        std::fs::write(series.join(".fuki-series"), "").unwrap();
+        let shared = workflow.series_lore_path_for_job(&registration.job_dir).unwrap();
+        assert_eq!(shared.extension().unwrap(), "json");
+        let saved = workflow.write_lore(&registration.job_dir, &json!({
+            "schema":1,"characters":["Lisa"],"pronouns":[],"glossary":[]
+        })).unwrap();
+        assert!(shared.is_file());
+        let next = series.join("chapter-2");
+        std::fs::create_dir_all(&next).unwrap();
+        let page = next.join("page.png");
+        std::fs::copy(&source, &page).unwrap();
+        let other = workflow.register_analysis(&page, None).unwrap();
+        assert_ne!(other.job_dir, registration.job_dir);
+        assert_eq!(workflow.read_lore(&other.job_dir).unwrap(), saved);
+        workflow.write_lore(&other.job_dir, &default_lore_value()).unwrap();
+        assert_eq!(workflow.read_lore(&registration.job_dir).unwrap(), saved);
+    }
 
     #[test]
     fn dead_render_lock_owner_is_reclaimed_without_age_wait() {
