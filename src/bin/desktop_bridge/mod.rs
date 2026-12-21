@@ -219,21 +219,32 @@ fn handle_input(input: &str) -> Result<Value> {
             let jobs_root = job.parent().context("desktop project has no parent directory")?;
             let workflow = fukidashi_mcp::workflow::Workflow::new(jobs_root.to_path_buf())?;
             let lore = workflow.read_desktop_lore(&job).context("read desktop project lore")?;
+            let page_context = crate::desktop_api::PageContext::from_lore(
+                &lore, index + 1, std::iter::empty(),
+            );
             let translations = crate::desktop_api::translate_with_budgets(
                 &settings,
                 &[source.clone()],
                 &context,
                 vec![fukidashi_mcp::domain::character_budget(rect)],
-                Some(&lore),
+                Some(page_context),
             )?;
             let response = translations
                 .first()
                 .context("translation returned no text")?;
             let translation =
-                crate::desktop_auto::checked_translation(&source, response, &settings.target);
-            let review = raw != source || crate::desktop_auto::numeric_mismatch(&source, response);
+                crate::desktop_auto::checked_translation(&source, &response.text, &settings.target);
+            let mut review_notes = response.review_notes.clone();
+            if raw != source {
+                review_notes.push("Check OCR against the source".into());
+            }
+            if crate::desktop_auto::numeric_mismatch(&source, &response.text) {
+                review_notes.push("Check numbers against the source".into());
+            }
             Ok(
-                json!({"ok":true,"source":source,"raw":raw,"review":review,"translation":translation,"confidence":lines.iter().map(|r|r.confidence).sum::<f32>()/lines.len() as f32}),
+                json!({"ok":true,"source":source,"raw":raw,"review":!review_notes.is_empty(),
+                       "review_notes":review_notes,"translation":translation,
+                       "confidence":lines.iter().map(|r|r.confidence).sum::<f32>()/lines.len() as f32}),
             )
         }
         "export" => {

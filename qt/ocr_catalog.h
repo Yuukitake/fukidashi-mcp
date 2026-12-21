@@ -120,31 +120,31 @@ static constexpr char ocrCatalog[] = R"PACK([
     "files": [
       {
         "path": "ocr/baberu-ocr/vision_int4.onnx",
-        "url": "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/d9cc13153e9a1cd8fdfa3b7b1cc329da2020aeae/onnx/vision_int4.onnx",
+        "url": "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/b9868433dbda3ed9ba1357d008599ff4ada873d5/onnx/vision_int4.onnx",
         "size": 52293486,
-        "sha256": "9526bcf99eb8de805df7ea2f66b385cfcbcb5dff0e99a5dcfb02bdb2d4182bde"
+        "sha256": "1967ecef502e4c1e1e7c512ea0a2e06396b39ded87a8a9cc77bd7db2e981a361"
       },
       {
         "path": "ocr/baberu-ocr/decoder_prefill_int8.onnx",
-        "url": "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/d9cc13153e9a1cd8fdfa3b7b1cc329da2020aeae/onnx/decoder_prefill_int8.onnx",
+        "url": "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/b9868433dbda3ed9ba1357d008599ff4ada873d5/onnx/decoder_prefill_int8.onnx",
         "size": 35133596,
-        "sha256": "4f8d28d4e5e8b6c7f3a4510663aa0a9199a7eec06bcb1dc0afb3ca571494e97f"
+        "sha256": "187a59cb61d3870f1f97c9eb027eb34ff19d023fba801cda113a13870be0b724"
       },
       {
         "path": "ocr/baberu-ocr/decoder_step_int8.onnx",
-        "url": "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/d9cc13153e9a1cd8fdfa3b7b1cc329da2020aeae/onnx/decoder_step_int8.onnx",
-        "size": 33929034,
-        "sha256": "2eaf792ca70b67e55140ef0bcfbfc3c3b1e07d72ca277dcc46aae27c81f27ac8"
+        "url": "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/b9868433dbda3ed9ba1357d008599ff4ada873d5/onnx/decoder_step_int8.onnx",
+        "size": 34715466,
+        "sha256": "46640b0b3db77f0f0eef660bbe5dc9126a5e0fb49eb2786b2edba7b0371d9769"
       },
       {
         "path": "ocr/baberu-ocr/vocab.json",
-        "url": "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/d9cc13153e9a1cd8fdfa3b7b1cc329da2020aeae/tokenizer/vocab.json",
+        "url": "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/b9868433dbda3ed9ba1357d008599ff4ada873d5/tokenizer/vocab.json",
         "size": 130761,
         "sha256": "681de4eb83154a397af49e2ddae4705041b12a22e16fe00860b829e889e5f47c"
       },
       {
         "path": "ocr/baberu-ocr/tokenizer_config.json",
-        "url": "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/d9cc13153e9a1cd8fdfa3b7b1cc329da2020aeae/tokenizer/tokenizer_config.json",
+        "url": "https://huggingface.co/genshiai-daichi/baberu-ocr/resolve/b9868433dbda3ed9ba1357d008599ff4ada873d5/tokenizer/tokenizer_config.json",
         "size": 937,
         "sha256": "c6c8004b1d310bd7c56455387c25cdf4da28594bbd5713aaa3fddfd5eac8f483"
       }

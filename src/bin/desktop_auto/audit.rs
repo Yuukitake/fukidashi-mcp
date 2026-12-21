@@ -96,7 +96,13 @@ pub(super) fn check(job: &Path, page: &mut Value, report: &Value) -> Result<()> 
             b["flagged"] = json!(true);
             b["auto_flagged"] = json!(true);
             b["needs_review"] = json!(true);
-            b["auto_review"] = json!(issues);
+            let mut notes = b["auto_review"].as_array().cloned().unwrap_or_default();
+            for issue in issues {
+                if !notes.iter().any(|note| note.as_str() == Some(issue)) {
+                    notes.push(json!(issue));
+                }
+            }
+            b["auto_review"] = Value::Array(notes);
             flagged += 1;
         }
     }

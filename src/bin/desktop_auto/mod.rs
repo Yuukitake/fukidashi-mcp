@@ -318,7 +318,7 @@ pub(crate) fn checked_translation(source: &str, translated: &str, target: &str) 
     result
 }
 
-fn is_vietnamese_target(target: &str) -> bool {
+pub(crate) fn is_vietnamese_target(target: &str) -> bool {
     matches!(target.trim().to_lowercase().as_str(), "vi" | "vi-vn" | "vietnamese" | "tiếng việt")
 }
 
@@ -379,6 +379,43 @@ pub(crate) fn numeric_mismatch(source: &str, translated: &str) -> bool {
     numbers(source) != numbers(translated)
 }
 
+/// Acquire the exclusive automatic-translation lock for a job.
+///
+/// Rust's `File::try_lock` reports `Unsupported` on Android, so fall back to the
+/// `flock(2)` syscall there (available since API 24, the mobile NDK target).
+/// Desktop platforms keep using the standard library lock.
+fn try_lock_job(file: &fs::File) -> Result<()> {
+    match file.try_lock() {
+        Ok(()) => Ok(()),
+        Err(fs::TryLockError::WouldBlock) => {
+            bail!("the job is already locked by another automatic translation")
+        }
+        Err(fs::TryLockError::Error(error)) if error.kind() == std::io::ErrorKind::Unsupported => {
+            #[cfg(unix)]
+            {
+                use std::os::fd::AsRawFd;
+                unsafe extern "C" {
+                    fn flock(fd: i32, operation: i32) -> i32;
+                }
+                const LOCK_EX: i32 = 2;
+                const LOCK_NB: i32 = 4;
+                // SAFETY: `file` keeps the descriptor open for the whole call.
+                if unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) } == 0 {
+                    return Ok(());
+                }
+                let error = std::io::Error::last_os_error();
+                if error.kind() == std::io::ErrorKind::WouldBlock {
+                    bail!("the job is already locked by another automatic translation");
+                }
+                return Err(error.into());
+            }
+            #[cfg(not(unix))]
+            Err(error.into())
+        }
+        Err(fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
 pub fn run(
     job: &Path,
     settings: &crate::desktop_api::Settings,
@@ -398,7 +435,7 @@ pub fn run(
         .write(true)
         .open(&lock_path)
         .with_context(|| format!("open automatic-translation lock {}", lock_path.display()))?;
-    job_lock.try_lock().map_err(|error| {
+    try_lock_job(&job_lock).map_err(|error| {
         anyhow!("another automatic translation is already running for this job: {error}")
     })?;
     require_fresh_desktop_import(&job, &settings.target)?;
@@ -715,8 +752,12 @@ pub fn run(
                 .iter()
                 .map(|c| fukidashi_mcp::domain::character_budget(c.bbox))
                 .collect();
+            let page_context = crate::desktop_api::PageContext::from_lore(
+                &lore, page_index + 1,
+                candidates.iter().map(|candidate| (candidate.source.as_str(), candidate.translate)),
+            );
             let translations = crate::desktop_api::translate_with_budgets(
-                settings, &lines, &context, budgets, Some(&lore),
+                settings, &lines, &context, budgets, Some(page_context),
             )
             .with_context(|| format!("translation failed on page {}", page_index + 1))?;
             if translations.len() != translatable.len() {
@@ -728,28 +769,21 @@ pub fn run(
                 );
             }
             translations
-                .into_iter()
-                .zip(&translatable)
-                .map(|(translated, candidate)| {
-                    checked_translation(&candidate.source, &translated, &settings.target)
-                })
-                .collect()
         };
         check_cancel(cancel)?;
 
         let mut bubbles = Vec::with_capacity(candidates.len());
         let mut translation_index = 0usize;
         for candidate in &candidates {
-            let translated = if candidate.translate {
-                let text = translations
+            let (translated, review_notes) = if candidate.translate {
+                let result = translations
                     .get(translation_index)
-                    .ok_or_else(|| anyhow!("missing translation for {}", candidate.id))?
-                    .trim()
-                    .to_owned();
+                    .ok_or_else(|| anyhow!("missing translation for {}", candidate.id))?;
                 translation_index += 1;
-                text
+                let text = checked_translation(&candidate.source, &result.text, &settings.target);
+                (text.trim().to_owned(), result.review_notes.as_slice())
             } else {
-                String::new()
+                (String::new(), &[][..])
             };
             let preserve_source = translated.is_empty();
             let raw = analysis
@@ -759,6 +793,7 @@ pub fn run(
                 .find(|r| r.id == candidate.id)
                 .map_or(candidate.source.as_str(), |r| r.text.trim());
             let needs_review = preserve_source
+                || !review_notes.is_empty()
                 || numeric_mismatch(&candidate.source, &translated)
                 || raw != candidate.source
                 || candidate.confidence < 0.72
@@ -780,6 +815,7 @@ pub fn run(
                 "needs_review": needs_review,
                 "flagged": needs_review,
                 "auto_flagged": needs_review,
+                "auto_review": review_notes,
                 "confidence": candidate.confidence,
                 "reading_order": candidate.reading_order,
                 "bbox": candidate.bbox,
@@ -1146,12 +1182,28 @@ fn trusted_for_automatic_translation(
     let span_fraction = ((candidate.bbox.x2 - candidate.bbox.x1)
         .max(candidate.bbox.y2 - candidate.bbox.y1))
         / width.max(height).max(1) as f32;
-    let alphanumeric = candidate
+    let content_weight: usize = candidate
         .source
         .chars()
-        .filter(|character| character.is_alphanumeric())
-        .count();
-    if !(area_fraction > 0.03 && alphanumeric < 8 || span_fraction > 0.55 && alphanumeric < 12) {
+        .map(|character| {
+            if is_cjk(character) && character != '\u{30fb}' {
+                // Japanese/CJK conveys far more lexical weight per character than Latin,
+                // and Rust's `is_alphanumeric` excludes Katakana elongation `ー` (U+30FC).
+                if character.is_alphanumeric() || character == '\u{30fc}' {
+                    2
+                } else {
+                    0
+                }
+            } else if character.is_alphanumeric() {
+                1
+            } else {
+                0
+            }
+        })
+        .sum();
+    if !(area_fraction > 0.03 && content_weight < 8
+        || span_fraction > 0.55 && content_weight < 12)
+    {
         return true;
     }
     let source = normalize_text(&candidate.source);
@@ -1332,7 +1384,7 @@ fn normalize_text(text: &str) -> String {
         .collect()
 }
 
-fn is_cjk(character: char) -> bool {
+pub(crate) fn is_cjk(character: char) -> bool {
     matches!(character as u32, 0x3040..=0x30ff | 0x3400..=0x9fff | 0xac00..=0xd7af)
 }
 
@@ -2083,6 +2135,48 @@ mod tests {
             &[],
             1000,
             1400
+        ));
+    }
+
+    #[test]
+    fn confident_japanese_dialogue_with_elongation_or_punctuation_is_trusted() {
+        let tall_bubble = Rect {
+            x1: 100.0,
+            y1: 1000.0,
+            x2: 280.0,
+            y2: 1585.0,
+        };
+        for text in ["ウワーーーー", "興奮してんの．．．！？"] {
+            let candidate = Candidate {
+                id: "jp".into(),
+                source: text.into(),
+                bbox: tall_bubble,
+                bubble_bbox: None,
+                confidence: 0.85,
+                reading_order: 0,
+                kind: "dialogue",
+                translate: true,
+            };
+            assert!(
+                trusted_for_automatic_translation(&candidate, &[], 1280, 1813),
+                "expected Japanese dialogue {text:?} to remain trusted"
+            );
+        }
+        let tiny_noise = Candidate {
+            id: "jp-noise".into(),
+            source: "あ・い".into(),
+            bbox: tall_bubble,
+            bubble_bbox: None,
+            confidence: 0.85,
+            reading_order: 0,
+            kind: "dialogue",
+            translate: true,
+        };
+        assert!(!trusted_for_automatic_translation(
+            &tiny_noise,
+            &[],
+            1280,
+            1813
         ));
     }
 

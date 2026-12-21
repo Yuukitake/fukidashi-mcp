@@ -561,9 +561,9 @@ impl Workflow {
         }
         let sidecar = series.join(LORE_FILE_NAME);
         if let Some(value) = read_optional_lore_file(&sidecar)? {
-            return Ok(Some(value));
+            return Ok(Some(series_lore_value(value)));
         }
-        read_optional_lore_file(&self.series_lore_cache_path(series))
+        Ok(read_optional_lore_file(&self.series_lore_cache_path(series))?.map(series_lore_value))
     }
 
     /// Desktop selections may also come from a standalone editor project.
@@ -586,6 +586,7 @@ impl Workflow {
         if let Some(shared) = self.series_lore_path_for_job(&job)
             && let Ok(Some(value)) = read_optional_lore_file(&shared)
         {
+            let value = series_lore_value(value);
             atomic_json(&path, &value)?;
             return Ok(value);
         }
@@ -602,7 +603,7 @@ impl Workflow {
             if let Some(parent) = shared.parent() {
                 fs::create_dir_all(parent)?;
             }
-            atomic_json(&shared, &value)?;
+            atomic_json(&shared, &series_lore_value(value.clone()))?;
         }
         Ok(value)
     }
@@ -2674,6 +2675,13 @@ fn default_lore_value() -> serde_json::Value {
         extra: std::collections::BTreeMap::new(),
     })
     .expect("default lore serializes")
+}
+
+fn series_lore_value(mut lore: serde_json::Value) -> serde_json::Value {
+    if let Some(object) = lore.as_object_mut() {
+        object.remove("page_context");
+    }
+    lore
 }
 
 fn read_optional_lore_file(path: &Path) -> Result<Option<serde_json::Value>> {

@@ -152,15 +152,17 @@ mod tests {
             .save(chapter.join("page.png"))
             .unwrap();
         fs::write(series.join(".fuki-series"), "").unwrap();
-        fs::write(series.join("lore.json"), r#"{"characters":["Yuki"]}"#).unwrap();
+        fs::write(series.join("lore.json"), r#"{"characters":["Yuki"],"page_context":{"1":{"summary":"Another chapter."}}}"#).unwrap();
 
         let first = import_folder_into(&chapter, &jobs).unwrap();
         let workflow = fukidashi_mcp::workflow::Workflow::new(jobs.clone()).unwrap();
         assert_eq!(workflow.read_lore(&first).unwrap()["characters"][0]["id"], "yuki");
+        assert!(workflow.read_lore(&first).unwrap().get("page_context").is_none());
 
-        fs::write(chapter.join("lore.json"), r#"{"characters":["Mika"]}"#).unwrap();
+        fs::write(chapter.join("lore.json"), r#"{"characters":["Mika"],"page_context":{"1":{"summary":"At the station."}}}"#).unwrap();
         let second = import_folder_into(&chapter, &jobs).unwrap();
         assert_eq!(workflow.read_lore(&second).unwrap()["characters"][0]["id"], "mika");
+        assert_eq!(workflow.read_lore(&second).unwrap()["page_context"]["1"]["summary"], "At the station.");
         assert_eq!(workflow.read_lore(&first).unwrap()["characters"][0]["id"], "yuki");
     }
 
