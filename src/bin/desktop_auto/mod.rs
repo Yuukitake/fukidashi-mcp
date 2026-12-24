@@ -680,8 +680,8 @@ pub fn run(
                 ));
             }
         }
-        let mut candidates = deduplicate_dialogue(candidates);
-        let mut translatable = candidates
+        let candidates = deduplicate_dialogue(candidates);
+        let translatable = candidates
             .iter()
             .filter(|candidate| candidate.translate)
             .cloned()

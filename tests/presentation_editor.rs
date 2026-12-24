@@ -644,6 +644,7 @@ fn removing_a_bubble_persists_tombstone_and_restores_source_pixels_on_render() {
         max_font_size: Some(8.0),
         text_color: None,
         shape: Some("rectangle".into()),
+        polygon: None,
     };
     let payload2 = TypesetPayload {
         id: Some("b2".into()),
@@ -670,6 +671,7 @@ fn removing_a_bubble_persists_tombstone_and_restores_source_pixels_on_render() {
         max_font_size: Some(8.0),
         text_color: None,
         shape: Some("rectangle".into()),
+        polygon: None,
     };
     let payloads = [payload.clone(), payload2];
     let report =
@@ -831,6 +833,7 @@ fn brush_only_rerender_reuses_resolved_layout_and_allows_approval() {
         max_font_size: Some(38.0),
         text_color: None,
         shape: Some("rectangle".into()),
+        polygon: None,
     };
     let preserved_sfx = TypesetPayload {
         id: Some("text-sfx".into()),
@@ -857,6 +860,7 @@ fn brush_only_rerender_reuses_resolved_layout_and_allows_approval() {
         max_font_size: None,
         text_color: None,
         shape: None,
+        polygon: None,
     };
     let initial_report = fukidashi_mcp::typeset::typeset_page_with_fallbacks(
         &cleaned_path,
@@ -1055,6 +1059,7 @@ fn editor_reconstructs_missing_primary_and_substitutes_legacy_hash_arial() {
         max_font_size: Some(28.0),
         text_color: Some("white".into()),
         shape: Some("rectangle".into()),
+        polygon: None,
     };
     let initial_report = fukidashi_mcp::typeset::typeset_page_with_fallbacks(
         &cleaned_path,
@@ -1251,6 +1256,7 @@ fn editor_render_shrinks_fitted_font_instead_of_overflowing() {
         max_font_size: None,
         text_color: Some("black".into()),
         shape: Some("rectangle".into()),
+        polygon: None,
     };
     let report = fukidashi_mcp::typeset::typeset_page(
         &cleaned_path,

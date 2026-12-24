@@ -78,6 +78,7 @@ impl Default for Settings {
 
 /// Translate one result per input line using an OpenAI-compatible chat endpoint.
 /// This synchronous API keeps desktop callers independent from an async runtime.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn translate(
     settings: &Settings,
     lines: &[String],

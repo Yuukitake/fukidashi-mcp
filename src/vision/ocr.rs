@@ -4217,7 +4217,7 @@ fn needs_baberu_second_read(text: &str, rec_conf: f32, source_language: &str) ->
     false
 }
 
-#[cfg(feature = "onnx")]
+#[cfg(all(test, feature = "onnx"))]
 fn reusable_baberu_read(text: &str, confidence: f32, score: f32) -> bool {
     score >= 0.85
         && confidence >= 0.985 * score

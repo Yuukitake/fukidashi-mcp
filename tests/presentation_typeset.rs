@@ -73,6 +73,7 @@ fn ink_fixture(
             max_font_size: Some(18.0),
             text_color: text_color.map(str::to_owned),
             shape: Some("rectangle".into()),
+            polygon: None,
         }],
         &output,
     )
@@ -178,6 +179,7 @@ fn gray_screentone_hole_uses_the_detector_ellipse_envelope() {
             max_font_size: Some(72.0),
             text_color: None,
             shape: Some("ellipse".into()),
+            polygon: None,
         }],
         &output,
     )
@@ -259,6 +261,7 @@ fn overlapping_dark_and_colored_bubbles_use_shape_ownership_fallback() {
             max_font_size: Some(20.0),
             text_color: Some(if index == 1 { "black" } else { "white" }.into()),
             shape: Some("ellipse".into()),
+            polygon: None,
         })
         .collect::<Vec<_>>();
     let report = typeset_page(&source, &payloads, &output).unwrap();
@@ -355,6 +358,7 @@ fn narrow_tall_comic_bubble_fits_vietnamese_dialogue() {
             max_font_size: Some(24.0),
             text_color: None,
             shape: Some("ellipse".into()),
+            polygon: None,
         }],
         &[],
         &output,
@@ -611,6 +615,7 @@ fn raster_output_is_png_and_does_not_modify_source() {
         max_font_size: Some(18.0),
         text_color: None,
         shape: Some("rectangle".into()),
+        polygon: None,
     };
     let report = typeset_page(&source, &[payload], &output).unwrap();
     assert_eq!(report["bubbles"][0]["shape"], "rectangle");
@@ -657,6 +662,7 @@ fn preserved_and_empty_payloads_skip_layout_fitting() {
                 max_font_size: None,
                 text_color: None,
                 shape: None,
+                polygon: None,
             },
             TypesetPayload {
                 id: Some("empty".into()),
@@ -683,6 +689,7 @@ fn preserved_and_empty_payloads_skip_layout_fitting() {
                 max_font_size: None,
                 text_color: None,
                 shape: None,
+                polygon: None,
             },
         ],
         &[],

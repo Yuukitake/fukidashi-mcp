@@ -773,6 +773,7 @@ fn serve_editor_impl(
     track_editor_root(&root_dir);
     let state_path = root_dir.join("project.json");
     let review_path = review_file(&root_dir);
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut editor_bin = test_launcher
         .map(|_| PathBuf::from("fukidashi-editor-test-launcher"))
         .or_else(find_editor_binary);

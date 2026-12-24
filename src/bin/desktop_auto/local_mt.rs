@@ -28,11 +28,13 @@ pub struct LocalMtSession {
     _guard: ServerGuard,
     endpoint: String,
     pub model_label: String,
+    #[allow(dead_code)]
     pub backend: GpuBackend,
     pub kind: LocalMtKind,
 }
 
 impl LocalMtSession {
+    #[allow(dead_code)]
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }

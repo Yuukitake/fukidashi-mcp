@@ -270,6 +270,7 @@ fn handle_input(input: &str) -> Result<Value> {
 /// Execute one bridge request without taking ownership of stdin/stdout.
 /// Event and checkpoint objects are sent to `on_event`; absent a callback,
 /// the command-line bridge continues writing newline-delimited JSON to stdout.
+#[allow(dead_code)]
 pub fn handle_json(input: &str, on_event: Option<Box<dyn FnMut(&Value)>>) -> Result<Value> {
     struct SinkGuard(Option<Box<dyn FnMut(&Value)>>);
     impl Drop for SinkGuard {
