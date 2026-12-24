@@ -3399,6 +3399,10 @@ impl FukidashiServer {
                 fallback_font_paths: Vec::new(),
                 bbox,
                 bubble_bbox,
+                polygon: item
+                    .get("polygon")
+                    .and_then(|v| serde_json::from_value::<Vec<[f32; 2]>>(v.clone()).ok())
+                    .filter(|p| crate::vision::detect::polygon_bounds(p).is_some()),
                 text_bbox: None,
                 padding: None,
                 min_font_size: None,
@@ -9430,6 +9434,7 @@ mod tests {
             bubbles: vec![region],
             text_lines: Vec::new(),
             unmatched_text: Vec::new(),
+            bubble_polygons: Vec::new(),
             translation_handoff: TranslationHandoff {
                 target_language: "vi".into(),
                 status: "pending",
@@ -9496,6 +9501,7 @@ mod tests {
                 fallback_font_paths: Vec::new(),
                 bbox,
                 bubble_bbox: None,
+                polygon: None,
                 text_bbox: None,
                 padding: None,
                 text: "Xin chào".into(),
@@ -9548,6 +9554,7 @@ mod tests {
             fallback_font_paths: Vec::new(),
             bbox,
             bubble_bbox: None,
+            polygon: None,
             text_bbox: None,
             padding: None,
             text: "Tiếng Việt".into(),
@@ -9615,6 +9622,7 @@ mod tests {
                 y2: 100.0,
             },
             bubble_bbox: None,
+            polygon: None,
             text_bbox: None,
             padding: None,
             text: "Tiếng Việt ❤".into(),

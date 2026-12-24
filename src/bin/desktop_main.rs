@@ -36,6 +36,9 @@ struct DesktopCli {
     /// Print the prepared job path and exit after --auto completes.
     #[arg(long, requires = "auto")]
     prepare_only: bool,
+    /// Run Phase 3 Decision QA auto-flagging on an existing project directory.
+    #[arg(long, conflicts_with_all = ["auto", "tui", "bridge"])]
+    qa: bool,
 }
 
 fn main() -> std::process::ExitCode {
@@ -43,12 +46,81 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::from(desktop_bridge::run() as u8);
     }
     let cli = DesktopCli::parse();
-    let code = if cli.auto {
+    let code = if cli.qa {
+        run_headless_qa(cli.project_dir)
+    } else if cli.auto {
         run_headless_auto(cli.project_dir, cli.prepare_only)
     } else {
         run_standalone(cli.project_dir, cli.tui)
     };
     std::process::ExitCode::from(code as u8)
+}
+
+fn run_headless_qa(project_dir: Option<PathBuf>) -> i32 {
+    let Some(folder) = project_dir else {
+        eprintln!("--qa requires a project directory containing project.json");
+        return editor_startup::EXIT_ERROR;
+    };
+    let job = match std::fs::canonicalize(&folder) {
+        Ok(path) if path.join("project.json").is_file() => path,
+        Ok(path) => {
+            eprintln!("{} does not contain project.json", path.display());
+            return editor_startup::EXIT_ERROR;
+        }
+        Err(error) => {
+            eprintln!("cannot resolve {}: {error}", folder.display());
+            return editor_startup::EXIT_ERROR;
+        }
+    };
+    let project_path = job.join("project.json");
+    let mut project: serde_json::Value = match std::fs::read(&project_path).and_then(|b| {
+        serde_json::from_slice(&b).map_err(std::io::Error::other)
+    }) {
+        Ok(v) => v,
+        Err(error) => {
+            eprintln!("cannot read {}: {error}", project_path.display());
+            return editor_startup::EXIT_ERROR;
+        }
+    };
+    let models_dir = fukidashi_mcp::config::Config::resolve(&fukidashi_mcp::config::ConfigArgs {
+        models_dir: None,
+        ort_dylib: None,
+    })
+    .ok()
+    .map(|c| c.models_dir);
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    match desktop_auto::decision_qa::run_phase3(
+        &job,
+        &mut project,
+        models_dir.as_deref(),
+        &|msg| eprintln!("{msg}"),
+        &cancel,
+    ) {
+        Ok(Some(summary)) => {
+            if let Err(error) = fukidashi_mcp::editor::atomic_json_save(&project_path, &project) {
+                eprintln!("cannot save {}: {error:#}", project_path.display());
+                return editor_startup::EXIT_ERROR;
+            }
+            println!(
+                "{}",
+                serde_json::json!({
+                    "backend": summary.backend,
+                    "model": summary.model,
+                    "checked": summary.checked,
+                    "flagged": summary.flagged,
+                })
+            );
+            editor_startup::EXIT_OK
+        }
+        Ok(None) => {
+            eprintln!("No decision model found (or disabled via FUKIDASHI_DECISION_QA=0).");
+            editor_startup::EXIT_ERROR
+        }
+        Err(error) => {
+            eprintln!("Decision QA failed: {error:#}");
+            editor_startup::EXIT_ERROR
+        }
+    }
 }
 
 fn run_standalone(project_dir: Option<PathBuf>, tui: bool) -> i32 {

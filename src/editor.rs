@@ -1973,6 +1973,20 @@ fn validate_review_state_minimal(state: &ReviewState) -> Result<()> {
 ///
 /// `session_token`/`review_session_id` are accepted only to keep the on-disk
 /// `project.json` shape identical; they do not open any network port.
+fn editor_bubble_polygon(bubble: &Value, current_bbox: Rect) -> Option<Vec<[f32; 2]>> {
+    let raw = bubble.get("polygon")?;
+    if raw.is_null() {
+        return None;
+    }
+    let polygon: Vec<[f32; 2]> = serde_json::from_value(raw.clone()).ok()?;
+    let bounds = crate::vision::detect::polygon_bounds(&polygon)?;
+    // Ignore stale detector polygons when the operator moved or resized the bubble.
+    if crate::vision::detect::box_iou(bounds, current_bbox) < 0.30 {
+        return None;
+    }
+    Some(polygon)
+}
+
 pub fn render_editor_page(
     root_dir: &Path,
     image_path: &Path,
@@ -4489,6 +4503,7 @@ fn render_page_locked(
                 // editor render; stale detector geometry must not snap text
                 // back into its original balloon.
                 bubble_bbox: Some(bbox),
+                polygon: editor_bubble_polygon(bubble, bbox),
                 text_bbox: editor_text_bbox(bubble, bbox)?,
                 padding: editor_requested_padding(bubble),
                 text,
@@ -4569,6 +4584,7 @@ fn render_page_locked(
             // Keep the containing geometry synchronized with the editable
             // bbox so rerendering honors a move or resize.
             bubble_bbox: Some(bbox),
+            polygon: editor_bubble_polygon(bubble, bbox),
             text_bbox: editor_text_bbox(bubble, bbox)?,
             padding: editor_requested_padding(bubble),
             text,

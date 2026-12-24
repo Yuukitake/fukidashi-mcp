@@ -140,6 +140,12 @@ class Backend : public QObject {
     PROP(QString,target)
     PROP(QString,version)
     PROP(QString,updateStatus)
+    PROP(QString,latestVersion)
+    PROP(QString,updateAssetName)
+    PROP(bool,updateAvailable)
+    PROP(bool,updateBusy)
+    Q_PROPERTY(double updateProgress MEMBER updateProgress NOTIFY updateProgressChanged)
+    double updateProgress=0;
     PROP(bool,busy)
     PROP(bool,keyConfigured)
     PROP(bool,keySaved)
@@ -176,6 +182,137 @@ private:
     bool cancelled=false;
     bool importing=false;
     QString selectedSource,importSource;
+    QString updateAssetUrl,updateShaUrl,updateExpectedSha,updateTempDir,updateFilePath;
+    qint64 updateAssetSize=0;
+    QPointer<QNetworkReply> updateReply;
+    QFile updateFile;
+    QCryptographicHash updateHash{QCryptographicHash::Sha256};
+    bool updateDataFailure=false;
+    static QVersionNumber parseSemver(QString tag){
+        tag=tag.trimmed();
+        if(tag.startsWith('v',Qt::CaseInsensitive))tag=tag.mid(1);
+        const int sep=tag.indexOf(QRegularExpression("[-+]"));
+        if(sep>=0)tag=tag.left(sep);
+        return QVersionNumber::fromString(tag).normalized();
+    }
+    static bool isTrustedUpdateUrl(const QUrl &url){
+        const auto host=url.host().toLower();
+        return url.scheme()=="https" && (host=="github.com" || host.endsWith(".github.com") || host.endsWith(".githubusercontent.com"));
+    }
+    void cleanupUpdateTemp(){
+        updateFile.close();
+        if(!updateTempDir.isEmpty()){QDir(updateTempDir).removeRecursively();updateTempDir.clear();}
+        updateFilePath.clear();
+    }
+    void startUpdateDownload(){
+        const QUrl url(updateAssetUrl);
+        if(!isTrustedUpdateUrl(url)){
+            updateBusy=false;updateStatus="Refusing untrusted download URL";cleanupUpdateTemp();emit changed();return;
+        }
+        updateTempDir=QDir::tempPath()+"/fukidashi-update-"+QUuid::createUuid().toString(QUuid::Id128);
+        if(!QDir().mkpath(updateTempDir)){
+            updateBusy=false;updateStatus="Cannot create temporary update folder";emit changed();return;
+        }
+        updateFilePath=updateTempDir+"/"+QFileInfo(updateAssetName).fileName();
+        updateFile.setFileName(updateFilePath);
+        if(!updateFile.open(QIODevice::WriteOnly)){
+            updateBusy=false;updateStatus="Cannot write update: "+updateFile.errorString();cleanupUpdateTemp();emit changed();return;
+        }
+        updateHash.reset();updateDataFailure=false;updateProgress=0;emit updateProgressChanged();
+        updateStatus="Downloading "+updateAssetName+"…";emit changed();
+        QNetworkRequest req{url};
+        req.setTransferTimeout(120000);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
+        req.setRawHeader("User-Agent","Fukidashi-Desktop/0.3.0");
+        updateReply=network.get(req);
+        updateReply->setReadBufferSize(1024*1024);
+        connect(updateReply,&QIODevice::readyRead,this,[this]{
+            if(!updateReply)return;
+            const auto bytes=updateReply->readAll();
+            if(updateFile.write(bytes)!=bytes.size()){updateDataFailure=true;updateReply->abort();return;}
+            updateHash.addData(bytes);
+            if(updateAssetSize>0){
+                updateProgress=qBound(0.0,double(updateFile.size())/double(updateAssetSize),1.0);
+                emit updateProgressChanged();
+            }
+        });
+        connect(updateReply,&QNetworkReply::finished,this,[this]{
+            auto r=updateReply.data();updateReply=nullptr;r->deleteLater();
+            if(r->error()!=QNetworkReply::NoError){
+                const bool cancelledErr=r->error()==QNetworkReply::OperationCanceledError;
+                updateBusy=false;
+                updateStatus=updateDataFailure?"Could not write update file":cancelledErr?"Update cancelled":"Download failed: "+r->errorString();
+                cleanupUpdateTemp();emit changed();return;
+            }
+            const auto tail=r->readAll();
+            if(!tail.isEmpty()){
+                if(updateFile.write(tail)!=tail.size()){
+                    updateBusy=false;updateStatus="Could not write update file";cleanupUpdateTemp();emit changed();return;
+                }
+                updateHash.addData(tail);
+            }
+            updateFile.flush();
+            const qint64 written=updateFile.size();
+            updateFile.close();
+            if(updateAssetSize>0 && written!=updateAssetSize){
+                updateBusy=false;updateStatus="Incomplete download";cleanupUpdateTemp();emit changed();return;
+            }
+            if(!updateExpectedSha.isEmpty() && QString::fromLatin1(updateHash.result().toHex())!=updateExpectedSha){
+                updateBusy=false;updateStatus="SHA-256 verification failed";cleanupUpdateTemp();emit changed();return;
+            }
+            launchDownloadedUpdate();
+        });
+    }
+    void launchDownloadedUpdate(){
+#ifdef Q_OS_WIN
+        const QString scriptPath=updateTempDir+"/apply_update.cmd";
+        const QString currentExe=QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+        const QString appDir=QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
+        const QString pkg=QDir::toNativeSeparators(updateFilePath);
+        const qint64 pid=QCoreApplication::applicationPid();
+        const bool isZip=updateFilePath.endsWith(".zip",Qt::CaseInsensitive);
+        QFile script(scriptPath);
+        if(!script.open(QIODevice::WriteOnly|QIODevice::Text)){
+            updateBusy=false;updateStatus="Downloaded to "+pkg+" (failed to create updater script)";emit changed();return;
+        }
+        QTextStream out(&script);
+        out << "@echo off\r\n"
+            << "setlocal\r\n"
+            << "set /a tries=0\r\n"
+            << ":wait\r\n"
+            << "tasklist /FI \"PID eq " << pid << "\" 2>nul | find \"" << pid << "\" >nul\r\n"
+            << "if errorlevel 1 goto apply\r\n"
+            << "set /a tries+=1\r\n"
+            << "if %tries% geq 60 goto apply\r\n"
+            << "timeout /t 1 /nobreak >nul\r\n"
+            << "goto wait\r\n"
+            << ":apply\r\n";
+        if(isZip){
+            const QString extractDir=QDir::toNativeSeparators(updateTempDir+"/extracted");
+            out << "powershell -NoProfile -ExecutionPolicy Bypass -Command \""
+                << "Expand-Archive -Path '" << QString(pkg).replace("'","''") << "' -DestinationPath '" << QString(extractDir).replace("'","''") << "' -Force; "
+                << "$src = Join-Path '" << QString(extractDir).replace("'","''") << "' 'fukidashi-mcp'; "
+                << "if (!(Test-Path $src)) { $src = '" << QString(extractDir).replace("'","''") << "' }; "
+                << "Copy-Item (Join-Path $src '*') '" << QString(appDir).replace("'","''") << "' -Recurse -Force"
+                << "\"\r\n";
+        } else {
+            out << "\"" << pkg << "\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS\r\n";
+        }
+        out << "start \"\" \"" << currentExe << "\"\r\n"
+            << "endlocal\r\n";
+        script.close();
+        if(!QProcess::startDetached("cmd.exe",{"/c","start","", "/min", QDir::toNativeSeparators(scriptPath)})){
+            updateBusy=false;updateStatus="Downloaded to "+pkg+" — run it to finish updating.";emit changed();return;
+        }
+        updateStatus="Installing update and restarting…";emit changed();
+        QTimer::singleShot(150,qApp,&QCoreApplication::quit);
+#else
+        updateBusy=false;
+        updateStatus="Downloaded to "+updateFilePath;
+        QDesktopServices::openUrl(QUrl::fromLocalFile(updateTempDir));
+        emit changed();
+#endif
+    }
     void remember(const QString &dir){
         prefs.setValue("pendingJob",dir);
         prefs.setValue("pendingSource",selectedSource);
@@ -399,7 +536,7 @@ public:
         keepWarm=prefs.value("keepWarm",true).toBool();
         secureStorage=vault.open(profilePath());
         modelRoot=prefs.value("modelsDir",qEnvironmentVariable("FUKIDASHI_MODELS_DIR",QDir("E:/Fukidashi/models").exists()?"E:/Fukidashi/models":storage+"/models")).toString();
-        version="0.2.0";status="Choose an image folder";
+        version="0.3.0";status="Choose an image folder";
         target=prefs.value("target","Vietnamese").toString();
         endpoint=prefs.value("endpoint","https://tokenharbor.ai/v1").toString();
         keySlot=qMax(0,prefs.value("keySlot",0).toInt());
@@ -766,13 +903,93 @@ public:
     }
     Q_INVOKABLE void openReleases(){QDesktopServices::openUrl(QUrl("https://github.com/Yuukitake/fukidashi-mcp/releases"));}
     Q_INVOKABLE void checkUpdates(){
+        if(updateBusy)return;
+        updateAvailable=false;latestVersion.clear();updateAssetName.clear();
+        updateAssetUrl.clear();updateShaUrl.clear();updateAssetSize=0;
         updateStatus="Checking releases…";emit changed();
-        QNetworkRequest req{QUrl("https://api.github.com/repos/Yuukitake/fukidashi-mcp/releases/latest")};req.setTransferTimeout(15000);
+        QNetworkRequest req{QUrl("https://api.github.com/repos/Yuukitake/fukidashi-mcp/releases/latest")};
+        req.setTransferTimeout(15000);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
+        req.setRawHeader("User-Agent","Fukidashi-Desktop/0.3.0");
         auto r=network.get(req);
         connect(r,&QNetworkReply::finished,this,[this,r]{
-            r->deleteLater();auto tag=QJsonDocument::fromJson(r->readAll()).object()["tag_name"].toString();
-            updateStatus=tag.isEmpty()?"No release information available":"Latest release: "+tag;emit changed();
+            r->deleteLater();
+            if(r->error()!=QNetworkReply::NoError){
+                updateStatus="Update check failed: "+r->errorString();emit changed();return;
+            }
+            const auto obj=QJsonDocument::fromJson(r->readAll()).object();
+            const QString tag=obj["tag_name"].toString().trimmed();
+            if(tag.isEmpty()){
+                updateStatus="No release information available";emit changed();return;
+            }
+            latestVersion=tag;
+            const auto assets=obj["assets"].toArray();
+            QJsonObject picked;
+            for(const auto &v:assets){
+                const auto a=v.toObject();
+                const auto n=a["name"].toString().toLower();
+                if(n.endsWith(".exe") && n.contains("setup")){picked=a;break;}
+            }
+            if(picked.isEmpty()){
+                for(const auto &v:assets){
+                    const auto a=v.toObject();
+                    const auto n=a["name"].toString().toLower();
+                    if(n.endsWith("-windows-x86_64.zip")){picked=a;break;}
+                }
+            }
+            if(!picked.isEmpty()){
+                updateAssetName=picked["name"].toString();
+                updateAssetUrl=picked["browser_download_url"].toString();
+                updateAssetSize=picked["size"].toInteger();
+                const QString wantSha=updateAssetName.toLower()+".sha256";
+                for(const auto &v:assets){
+                    const auto a=v.toObject();
+                    if(a["name"].toString().toLower()==wantSha){
+                        updateShaUrl=a["browser_download_url"].toString();break;
+                    }
+                }
+            }
+            const bool newer=QVersionNumber::compare(parseSemver(tag),parseSemver(version))>0;
+            if(!newer){
+                updateStatus="Up to date (v"+version+" · latest "+tag+")";
+            } else if(updateAssetUrl.isEmpty()){
+                updateStatus="New release "+tag+" found, but no Windows package is attached.";
+            } else {
+                updateAvailable=true;
+                const QString mb=updateAssetSize>0?" ("+QString::number(updateAssetSize/1048576.0,'f',1)+" MB)":"";
+                updateStatus="Update available: "+tag+mb;
+            }
+            emit changed();
         });
+    }
+    Q_INVOKABLE void installUpdate(){
+        if(updateBusy||!updateAvailable||updateAssetUrl.isEmpty())return;
+        updateBusy=true;updateExpectedSha.clear();updateProgress=0;emit updateProgressChanged();
+        if(updateShaUrl.isEmpty()||!isTrustedUpdateUrl(QUrl(updateShaUrl))){
+            startUpdateDownload();return;
+        }
+        updateStatus="Fetching checksum…";emit changed();
+        QNetworkRequest req{QUrl(updateShaUrl)};
+        req.setTransferTimeout(20000);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
+        req.setRawHeader("User-Agent","Fukidashi-Desktop/0.3.0");
+        updateReply=network.get(req);
+        connect(updateReply,&QNetworkReply::finished,this,[this]{
+            auto r=updateReply.data();updateReply=nullptr;r->deleteLater();
+            if(r->error()==QNetworkReply::OperationCanceledError){
+                updateBusy=false;updateStatus="Update cancelled";emit changed();return;
+            }
+            if(r->error()==QNetworkReply::NoError){
+                const auto text=QString::fromUtf8(r->readAll()).trimmed();
+                const auto match=QRegularExpression("^[0-9a-fA-F]{64}").match(text);
+                if(match.hasMatch())updateExpectedSha=match.captured(0).toLower();
+            }
+            startUpdateDownload();
+        });
+    }
+    Q_INVOKABLE void cancelUpdate(){
+        if(updateReply)updateReply->abort();
+        else if(updateBusy){updateBusy=false;updateStatus="Update cancelled";cleanupUpdateTemp();emit changed();}
     }
     Q_INVOKABLE void openModels(){QDir().mkpath(modelRoot);QDesktopServices::openUrl(QUrl::fromLocalFile(modelRoot));}
     Q_INVOKABLE void selectModels(){
@@ -888,6 +1105,7 @@ signals:
     void searchDone();
     void regionReady(QVariantMap result);
     void packProgressChanged();
+    void updateProgressChanged();
     void inventoryChanged();
     void changed();
     void projectChanged();

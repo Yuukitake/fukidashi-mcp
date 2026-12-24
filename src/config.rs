@@ -275,6 +275,9 @@ impl Config {
     pub fn detector_model(&self) -> PathBuf {
         self.models_dir.join("detection/detector-v4-s_int8.onnx")
     }
+    pub fn bubble_seg_model(&self) -> PathBuf {
+        self.models_dir.join("detection/koharu-yolo26s-seg.onnx")
+    }
     pub fn lama_model(&self) -> PathBuf {
         self.models_dir.join("inpainting/lama-manga-dynamic.onnx")
     }
@@ -592,6 +595,34 @@ impl Config {
             )
         })
         .collect::<Vec<_>>();
+        let seg_model = self.bubble_seg_model();
+        lines.push(format!(
+            "bubble-seg (optional Koharu YOLO26s): {}: {}",
+            seg_model.display(),
+            if seg_model.is_file() {
+                "present"
+            } else {
+                "not installed (optional)"
+            }
+        ));
+        let local_mt_candidates = [
+            "translation/Fukidashi-MT-2B-VI-Q4_K_M.gguf",
+            "translation/Fukidashi-MT-1.8B-VI-Q4_K_M.gguf",
+            "translation/Fukidashi-MT-1.8B-omni-Q4_K_M.gguf",
+            "translation/Fukidashi-MT-7B-omni-Q4_K_M.gguf",
+        ];
+        let found_mt: Vec<String> = local_mt_candidates
+            .iter()
+            .filter_map(|rel| {
+                let p = self.models_dir.join(rel);
+                p.is_file().then(|| p.display().to_string())
+            })
+            .collect();
+        lines.push(if found_mt.is_empty() {
+            "offline-mt (optional GGUF): not installed (optional)".to_owned()
+        } else {
+            format!("offline-mt (optional GGUF): {}", found_mt.join(", "))
+        });
         lines.push(match self.gallery_dl_path() {
             Some(path) => format!("gallery-dl: {}: present", path.display()),
             None => "gallery-dl: not found (optional for direct-URL ingress)".to_owned(),

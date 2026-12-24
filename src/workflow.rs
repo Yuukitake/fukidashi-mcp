@@ -4507,6 +4507,22 @@ fn lock_owner_is_dead(path: &Path) -> bool {
 }
 
 fn sha256_file(path: &Path) -> Result<String> {
+    static SHA256_CACHE: std::sync::OnceLock<
+        Mutex<std::collections::HashMap<(PathBuf, u64, std::time::SystemTime), String>>,
+    > = std::sync::OnceLock::new();
+    let metadata = fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
+    let cache_key = metadata
+        .modified()
+        .ok()
+        .map(|mtime| (path.to_path_buf(), metadata.len(), mtime));
+    if let Some(ref key) = cache_key
+        && let Ok(guard) = SHA256_CACHE
+            .get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+            .lock()
+        && let Some(cached) = guard.get(key)
+    {
+        return Ok(cached.clone());
+    }
     let mut hasher = Sha256::new();
     let mut file = fs::File::open(path).with_context(|| format!("read {}", path.display()))?;
     let mut buffer = [0_u8; 64 * 1024];
@@ -4519,7 +4535,18 @@ fn sha256_file(path: &Path) -> Result<String> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    let digest = format!("{:x}", hasher.finalize());
+    if let Some(key) = cache_key
+        && let Ok(mut guard) = SHA256_CACHE
+            .get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+            .lock()
+    {
+        if guard.len() >= 4096 {
+            guard.clear();
+        }
+        guard.insert(key, digest.clone());
+    }
+    Ok(digest)
 }
 
 fn atomic_json(path: &Path, value: &serde_json::Value) -> Result<()> {

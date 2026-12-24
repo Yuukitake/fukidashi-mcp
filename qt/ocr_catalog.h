@@ -213,6 +213,20 @@ static constexpr char ocrCatalog[] = R"PACK([
     ]
   },
   {
+    "id": "koharu-yolo26s-seg",
+    "category": "Detection",
+    "name": "Koharu YOLO26s Bubble Segmentation",
+    "description": "Optional pixel-accurate bubble silhouette polygons (prevents narrow-bubble text overflow) · 39.8 MiB",
+    "files": [
+      {
+        "path": "detection/koharu-yolo26s-seg.onnx",
+        "url": "https://huggingface.co/Yuukitake/Fukidashi-Bubble-Seg-ONNX/resolve/97a49b5218add2ca1c8f038f65a4f23c119b04d8/koharu-yolo26s-seg.onnx",
+        "size": 41726730,
+        "sha256": "072556d55083ed337966c3c6f821d64b1e57b3ba1efe4c60f0746858edba6305"
+      }
+    ]
+  },
+  {
     "id": "osd-script-detection",
     "category": "Detection",
     "name": "OSD script identification",

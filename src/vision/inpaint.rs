@@ -630,11 +630,114 @@ pub fn image_pixel_limit(width: u32, height: u32) -> Result<()> {
     }
 }
 
+/// Fast-path cleaner for text strokes sitting on flat solid-color speech
+/// bubbles (white, black, or flat gray). Each connected component in `mask`
+/// whose unmasked border ring is strongly uniform (>= 92% within +-18 RGB of
+/// the ring median) is filled directly with that median color and cleared from
+/// the returned `remaining_mask`. Textured artwork, screentones, and gradients
+/// remain in `remaining_mask` for neural LaMa inpainting.
+#[cfg(feature = "onnx")]
+pub fn fast_fill_flat_mask_regions(
+    image: &RgbImage,
+    mask: &GrayImage,
+) -> (RgbImage, GrayImage, usize) {
+    let (w, h) = image.dimensions();
+    let mut output = image.clone();
+    let mut remaining = mask.clone();
+    let w_us = w as usize;
+    let h_us = h as usize;
+    let total = w_us.saturating_mul(h_us);
+    let mut visited = vec![false; total];
+    let mut filled_components = 0usize;
+    let mask_raw = mask.as_raw();
+    let mut queue = Vec::<usize>::new();
+    let mut component = Vec::<usize>::new();
+    let mut ring_r = Vec::<u8>::new();
+    let mut ring_g = Vec::<u8>::new();
+    let mut ring_b = Vec::<u8>::new();
+    let mut ring_seen = vec![0u32; total];
+    let mut stamp = 0u32;
+
+    let median = |vals: &mut [u8]| -> u8 {
+        vals.sort_unstable();
+        vals[vals.len() / 2]
+    };
+
+    for start in 0..total {
+        if visited[start] || mask_raw[start] == 0 {
+            continue;
+        }
+        stamp = stamp.wrapping_add(1);
+        if stamp == 0 {
+            ring_seen.fill(0);
+            stamp = 1;
+        }
+        queue.clear();
+        component.clear();
+        ring_r.clear();
+        ring_g.clear();
+        ring_b.clear();
+        visited[start] = true;
+        queue.push(start);
+        while let Some(idx) = queue.pop() {
+            component.push(idx);
+            let x = (idx % w_us) as i32;
+            let y = (idx / w_us) as i32;
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let nx = x + dx;
+                let ny = y + dy;
+                if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                    continue;
+                }
+                let nidx = ny as usize * w_us + nx as usize;
+                if mask_raw[nidx] != 0 {
+                    if !visited[nidx] {
+                        visited[nidx] = true;
+                        queue.push(nidx);
+                    }
+                } else if ring_seen[nidx] != stamp {
+                    ring_seen[nidx] = stamp;
+                    let p = image.get_pixel(nx as u32, ny as u32);
+                    ring_r.push(p[0]);
+                    ring_g.push(p[1]);
+                    ring_b.push(p[2]);
+                }
+            }
+        }
+        if ring_r.len() < 12 {
+            continue;
+        }
+        let mr = median(&mut ring_r);
+        let mg = median(&mut ring_g);
+        let mb = median(&mut ring_b);
+        let flat_count = ring_r
+            .iter()
+            .zip(ring_g.iter())
+            .zip(ring_b.iter())
+            .filter(|((r, g), b)| {
+                r.abs_diff(mr) <= 18 && g.abs_diff(mg) <= 18 && b.abs_diff(mb) <= 18
+            })
+            .count();
+        if flat_count * 100 >= ring_r.len() * 92 {
+            let fill = image::Rgb([mr, mg, mb]);
+            for &idx in &component {
+                let px = (idx % w_us) as u32;
+                let py = (idx / w_us) as u32;
+                output.put_pixel(px, py, fill);
+                remaining.put_pixel(px, py, image::Luma([0]));
+            }
+            filled_components += 1;
+        }
+    }
+    (output, remaining, filled_components)
+}
+
 #[cfg(all(test, feature = "onnx"))]
 mod tests {
     use super::{
         adaptive_mask_from_text_regions, composite_masked_crop, crop_regions_from_mask,
-        mask_from_text_regions, restrict_mask_to_seed_neighborhood, validate_stroke_mask,
+        fast_fill_flat_mask_regions, mask_from_text_regions, restrict_mask_to_seed_neighborhood,
+        validate_stroke_mask,
     };
     use crate::domain::Rect;
     use image::{Rgb, RgbImage};
@@ -766,5 +869,38 @@ mod tests {
         assert_eq!(output.get_pixel(2, 2), &Rgb([200, 210, 220]));
         assert_eq!(output.get_pixel(1, 1), &Rgb([10, 20, 30]));
         assert_eq!(output.get_pixel(4, 4), &Rgb([10, 20, 30]));
+    }
+
+    #[test]
+    fn fast_fill_flat_mask_clears_white_bubble_and_keeps_textured_art() {
+        let mut image = RgbImage::from_pixel(64, 32, Rgb([255, 255, 255]));
+        // Left component: dark stroke inside pure white bubble.
+        for y in 10..22 {
+            for x in 10..18 {
+                image.put_pixel(x, y, Rgb([0, 0, 0]));
+            }
+        }
+        // Right half: alternating dark/light striped screentone background.
+        for y in 0..32 {
+            for x in 36..64 {
+                let v = if (x + y) % 2 == 0 { 220 } else { 70 };
+                image.put_pixel(x, y, Rgb([v, v, v]));
+            }
+        }
+        let mut mask = image::GrayImage::from_pixel(64, 32, image::Luma([0]));
+        for y in 10..22 {
+            for x in 10..18 {
+                mask.put_pixel(x, y, image::Luma([255]));
+            }
+            for x in 46..54 {
+                mask.put_pixel(x, y, image::Luma([255]));
+            }
+        }
+        let (cleaned, remaining, filled) = fast_fill_flat_mask_regions(&image, &mask);
+        assert_eq!(filled, 1);
+        assert_eq!(cleaned.get_pixel(14, 16), &Rgb([255, 255, 255]));
+        assert_eq!(remaining.get_pixel(14, 16)[0], 0);
+        // Textured right component must stay masked for LaMa.
+        assert_eq!(remaining.get_pixel(50, 16)[0], 255);
     }
 }

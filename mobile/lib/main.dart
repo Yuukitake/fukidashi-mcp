@@ -137,8 +137,118 @@ class _Home extends State<TranslationHome> {
   String status = 'Choose an image folder';
   double? progress;
   bool projects = false;
-  void go(Widget screen) =>
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+  bool _checkedModels = false;
+  List<String> _localGgufs = [];
+  String? _selectedLocal;
+
+  Future<void> _refreshLocalGgufs() async {
+    try {
+      final dir = Directory(p.join(appDir.path, 'models', 'translation'));
+      if (!await dir.exists()) {
+        if (mounted && _localGgufs.isNotEmpty) {
+          setState(() {
+            _localGgufs = [];
+            _selectedLocal = null;
+          });
+        }
+        return;
+      }
+      final found = <String>[];
+      await for (final entry in dir.list(followLinks: false)) {
+        if (entry is File && entry.path.toLowerCase().endsWith('.gguf')) {
+          found.add(p.basename(entry.path));
+        }
+      }
+      found.sort();
+      if (mounted) {
+        setState(() {
+          _localGgufs = found;
+          if (_selectedLocal != null && !found.contains(_selectedLocal)) {
+            _selectedLocal = null;
+          }
+        });
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _refreshLocalGgufs();
+        _checkModelsOnce();
+      });
+    }
+  }
+
+  Future<void> _checkModelsOnce() async {
+    if (_checkedModels || !mounted) return;
+    _checkedModels = true;
+    try {
+      final raw =
+          (jsonDecode(await rootBundle.loadString('assets/catalog.json'))
+                  as List)
+              .cast<Map>();
+      final missingCore = <String>[];
+      var hasAnyOcr = false;
+      const coreIds = {
+        'comic-detector-v4',
+        'osd-script-detection',
+        'ppocr-v5-text-detection',
+        'lama-manga',
+      };
+      for (final entry in raw) {
+        final id = entry['id'] as String? ?? '';
+        final files = (entry['files'] as List? ?? const []).cast<Map>();
+        var present = files.isNotEmpty;
+        for (final f in files) {
+          final file = File(p.join(appDir.path, 'models', f['path'] as String));
+          if (!await file.exists() || await file.length() != f['size']) {
+            present = false;
+            break;
+          }
+        }
+        if (coreIds.contains(id) && !present) missingCore.add(id);
+        if (entry['category'] == 'OCR' &&
+            id != 'baberu' &&
+            id != 'hayai' &&
+            present) {
+          hasAnyOcr = true;
+        }
+      }
+      if (!mounted || (missingCore.isEmpty && hasAnyOcr)) return;
+      final goDownload = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('No models downloaded yet'),
+          content: const Text(
+            'New here, or forgot to grab the models? Tap below to auto-download everything you need for your manga language.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Later'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.download_for_offline_outlined, size: 18),
+              label: const Text('Auto download'),
+            ),
+          ],
+        ),
+      );
+      if (goDownload == true && mounted) {
+        go(const ModelsScreen(autoInstallEssentials: true));
+      }
+    } catch (_) {
+      // Never block app launch if the catalog check fails.
+    }
+  }
+
+  void go(Widget screen) => Navigator.of(
+    context,
+  ).push(MaterialPageRoute(builder: (_) => screen)).then((_) => _refreshLocalGgufs());
   Future<void> select() async {
     final mode = await showModalBottomSheet<String>(
       context: context,
@@ -147,13 +257,21 @@ class _Home extends State<TranslationHome> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Pick from Gallery (Easy)'),
+              subtitle: const Text('Visual photo picker — tap pages directly'),
+              onTap: () => Navigator.pop(ctx, 'gallery'),
+            ),
+            ListTile(
               leading: const Icon(CupertinoIcons.folder),
-              title: const Text('Choose folder'),
+              title: const Text('Choose folder (Manual)'),
+              subtitle: const Text('Import an entire chapter folder'),
               onTap: () => Navigator.pop(ctx, 'folder'),
             ),
             ListTile(
               leading: const Icon(CupertinoIcons.photo_on_rectangle),
-              title: const Text('Select page files'),
+              title: const Text('Select page files (Manual)'),
+              subtitle: const Text('Browse raw image files'),
               onTap: () => Navigator.pop(ctx, 'files'),
             ),
           ],
@@ -194,13 +312,35 @@ class _Home extends State<TranslationHome> {
       });
   }
 
+  Future<bool> _hasLocalMtModel() async {
+    final dir = Directory(p.join(appDir.path, 'models', 'translation'));
+    if (!await dir.exists()) return false;
+    await for (final entry in dir.list(followLinks: false)) {
+      if (entry is File && entry.path.toLowerCase().endsWith('.gguf')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   Future<void> prepare(bool automatic, {String? resume}) async {
     if (busy || (resume == null && folder == null)) return;
     final request = Map<String, dynamic>.from(settings.request);
-    if (automatic &&
-        ((request['model'] ?? '').isEmpty ||
-            (request['endpoint'] ?? '').isEmpty)) {
-      _notice(context, 'Select an active service and model first.');
+    final useLocal =
+        _selectedLocal != null && _localGgufs.contains(_selectedLocal);
+    if (useLocal) {
+      request['endpoint'] = '';
+      request['key'] = '';
+      request['model'] = _selectedLocal!;
+    }
+    final hasApi =
+        (request['model'] ?? '').isNotEmpty &&
+        (request['endpoint'] ?? '').isNotEmpty;
+    if (automatic && !useLocal && !hasApi && !await _hasLocalMtModel()) {
+      _notice(
+        context,
+        'Pick an API model or download an offline GGUF in Models → Translation.',
+      );
       go(ServicesScreen());
       return;
     }
@@ -444,7 +584,7 @@ class _Home extends State<TranslationHome> {
                         _card([
                           const Text('Active Model'),
                           _gap,
-                          if (settings.modelIds.isEmpty)
+                          if (settings.modelIds.isEmpty && _localGgufs.isEmpty)
                             OutlinedButton(
                               onPressed: busy
                                   ? null
@@ -453,27 +593,50 @@ class _Home extends State<TranslationHome> {
                             )
                           else
                             DropdownButtonFormField<String>(
-                              key: ValueKey(model),
+                              key: ValueKey(
+                                _selectedLocal != null
+                                    ? 'local:$_selectedLocal'
+                                    : model,
+                              ),
                               isExpanded: true,
-                              initialValue: settings.modelIds.contains(model)
-                                  ? model
-                                  : null,
-                              items: settings.modelIds
-                                  .toSet()
-                                  .map(
-                                    (v) => DropdownMenuItem(
-                                      value: v,
-                                      child: Text(
-                                        v,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
+                              initialValue: _selectedLocal != null &&
+                                      _localGgufs.contains(_selectedLocal)
+                                  ? 'local:$_selectedLocal'
+                                  : (settings.modelIds.contains(model)
+                                        ? model
+                                        : (_localGgufs.isNotEmpty
+                                              ? 'local:${_localGgufs.first}'
+                                              : null)),
+                              items: [
+                                ...settings.modelIds.toSet().map(
+                                  (v) => DropdownMenuItem(
+                                    value: v,
+                                    child: Text(
+                                      v,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                  )
-                                  .toList(),
+                                  ),
+                                ),
+                                ..._localGgufs.map(
+                                  (f) => DropdownMenuItem(
+                                    value: 'local:$f',
+                                    child: Text(
+                                      'Offline · ${f.replaceAll(RegExp(r'\.gguf$', caseSensitive: false), '')}',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ),
+                              ],
                               onChanged: busy
                                   ? null
                                   : (v) {
-                                      if (v != null) {
+                                      if (v == null) return;
+                                      if (v.startsWith('local:')) {
+                                        setState(
+                                          () => _selectedLocal = v.substring(6),
+                                        );
+                                      } else {
+                                        setState(() => _selectedLocal = null);
                                         settings.model = v;
                                         settings.save();
                                       }

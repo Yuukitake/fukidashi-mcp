@@ -185,6 +185,8 @@ pub struct PageAnalysis {
     pub bubbles: Vec<OcrRegion>,
     pub text_lines: Vec<OcrRegion>,
     pub unmatched_text: Vec<OcrRegion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bubble_polygons: Vec<(Rect, Vec<[f32; 2]>)>,
     pub translation_handoff: TranslationHandoff,
 }
 
@@ -816,7 +818,101 @@ impl OcrEngine {
             ));
         }
         self.pipeline = None;
-        let (cleaned, execution) = self.inpaint(config, &original, &mask)?;
+        let (fast_cleaned, remaining_mask, filled_count) =
+            crate::vision::inpaint::fast_fill_flat_mask_regions(&original, &mask);
+        if remaining_mask.pixels().all(|pixel| pixel[0] == 0) {
+            tracing::info!(
+                filled_components = filled_count,
+                "flat-fill fast path cleaned all dialogue bubbles; skipping LaMa"
+            );
+            return Ok((
+                fast_cleaned,
+                mask,
+                InpaintExecution {
+                    provider: "FlatFillFastPath",
+                    fallback: false,
+                    fallback_reason: None,
+                },
+            ));
+        }
+        if filled_count > 0 {
+            tracing::info!(
+                filled_components = filled_count,
+                "flat-fill fast path handled solid bubbles; running LaMa on textured remainder"
+            );
+        }
+        let crops =
+            crate::vision::inpaint::crop_regions_from_mask(&remaining_mask, &[], 32, 96, 8)?;
+        let crop_area: u64 = crops
+            .iter()
+            .map(|c| {
+                ((c.x2 - c.x1).max(0.0) as u64).saturating_mul((c.y2 - c.y1).max(0.0) as u64)
+            })
+            .sum();
+        let page_area = (original.width() as u64).saturating_mul(original.height() as u64);
+        let previous_policy = SESSION_POLICY.with(|slot| {
+            slot.replace(if config.prefer_gpu() {
+                SessionPolicy::Cuda
+            } else {
+                SessionPolicy::Cpu
+            })
+        });
+        let result: Result<(RgbImage, InpaintExecution)> = if !crops.is_empty()
+            && crop_area.saturating_mul(10) < page_area.saturating_mul(6)
+        {
+            let mut output = fast_cleaned;
+            let mut provider = "CUDAExecutionProvider";
+            let mut fallback = false;
+            let mut fallback_reason = None;
+            let mut crop_ok = Ok(());
+            for crop in &crops {
+                let x = crop.x1 as u32;
+                let y = crop.y1 as u32;
+                let cw = (crop.x2 - crop.x1) as u32;
+                let ch = (crop.y2 - crop.y1) as u32;
+                let crop_image = image::imageops::crop_imm(&output, x, y, cw, ch).to_image();
+                let crop_mask = image::imageops::crop_imm(&remaining_mask, x, y, cw, ch).to_image();
+                match self.inpaint(config, &crop_image, &crop_mask) {
+                    Ok((cleaned_crop, exec)) => {
+                        if exec.provider == "CPUExecutionProvider" {
+                            provider = "CPUExecutionProvider";
+                        }
+                        fallback |= exec.fallback;
+                        if fallback_reason.is_none() {
+                            fallback_reason = exec.fallback_reason;
+                        }
+                        if let Err(err) = crate::vision::inpaint::composite_masked_crop(
+                            &mut output,
+                            &cleaned_crop,
+                            &crop_mask,
+                            x,
+                            y,
+                        ) {
+                            crop_ok = Err(err);
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        crop_ok = Err(err);
+                        break;
+                    }
+                }
+            }
+            crop_ok.map(|()| {
+                (
+                    output,
+                    InpaintExecution {
+                        provider,
+                        fallback,
+                        fallback_reason,
+                    },
+                )
+            })
+        } else {
+            self.inpaint(config, &fast_cleaned, &remaining_mask)
+        };
+        SESSION_POLICY.with(|slot| slot.set(previous_policy));
+        let (cleaned, execution) = result?;
         Ok((cleaned, mask, execution))
     }
     #[cfg(not(feature = "onnx"))]
@@ -1142,6 +1238,7 @@ pub struct DialogueReread {
 #[derive(Debug, Default)]
 struct Pipeline {
     detector: Option<ort::session::Session>,
+    bubble_seg: Option<ort::session::Session>,
     db: Option<ort::session::Session>,
     osd: Option<ort::session::Session>,
     osd_labels: Vec<String>,
@@ -1826,6 +1923,10 @@ impl Pipeline {
         target: String,
     ) -> Result<PageAnalysis> {
         self.initialize(config)?;
+        let bubble_polygons = self.detect_bubble_polygons(config, image).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "koharu-yolo26s-seg failed; continuing without bubble polygons");
+            Vec::new()
+        });
         let mut detections = self.detect_rtdetr(image)?;
         if detections.is_empty() {
             // Keep the DB detector as a conservative compatibility fallback when
@@ -1907,11 +2008,13 @@ impl Pipeline {
         let mut bubbles = Vec::with_capacity(bubble_detections.len());
         let mut text_lines = Vec::new();
         let mut unmatched_text = Vec::new();
-        let reuse_short_reads = config::runtime_var("FUKIDASHI_FAST_BUBBLE_OCR").as_deref() == Ok("1");
+        let always_baberu =
+            config::runtime_var("FUKIDASHI_ALWAYS_BABERU").as_deref() == Ok("1");
+        let baberu_ready = Self::baberu_assets_available(config);
         for (index, bubble_detection) in bubble_detections.iter().enumerate() {
             let line_indices = &associations[index];
-            let bubble_ocr = if Self::baberu_assets_available(config) {
-                Some(self.ocr_detection(
+            if line_indices.is_empty() {
+                bubbles.push(self.ocr_detection(
                     config,
                     image,
                     *bubble_detection,
@@ -1919,45 +2022,7 @@ impl Pipeline {
                     page_prior,
                     image_path,
                     format!("bubble-tmp-{}", index + 1),
-                )?)
-            } else {
-                None
-            };
-            if line_indices.is_empty() {
-                if let Some(region) = bubble_ocr {
-                    bubbles.push(region);
-                } else {
-                    bubbles.push(self.ocr_detection(
-                        config,
-                        image,
-                        *bubble_detection,
-                        explicit_source,
-                        page_prior,
-                        image_path,
-                        format!("bubble-tmp-{}", index + 1),
-                    )?);
-                }
-                continue;
-            }
-            // Only reuse a short, high-confidence reading for a single associated
-            // detection. Copying the full balloon into multiple lines duplicates
-            // dialogue and bypasses the second read of numbers and long text.
-            if reuse_short_reads && line_indices.len() == 1
-                && let Some(region) = bubble_ocr.as_ref()
-                && region.recognizer == RecognizerKind::Baberu.as_str()
-                && reusable_baberu_read(&region.text, region.confidence, bubble_detection.score)
-            {
-                let det = line_detections[line_indices[0]];
-                let mut line = region.clone();
-                line.id = format!("line-tmp-{}-{}", index + 1, line_indices[0] + 1);
-                line.bbox = det.bbox;
-                line.detector_label = det.label;
-                line.detector_confidence = det.score;
-                line.confidence = (det.score * region.confidence / bubble_detection.score).clamp(0.0, 1.0);
-                line.uncertainty = line.uncertainty.max(1.0 - line.confidence);
-                line.vision_correction.bbox = det.bbox;
-                text_lines.push(line);
-                bubbles.push(region.clone());
+                )?);
                 continue;
             }
             let mut line_regions = line_indices
@@ -1984,12 +2049,12 @@ impl Pipeline {
             } else {
                 " "
             };
-            let text = line_regions
+            let raw_lines: Vec<&str> = line_regions
                 .iter()
                 .map(|r| r.text.trim())
                 .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(joiner);
+                .collect();
+            let text = dedup_consecutive_ocr_lines(&raw_lines).join(joiner);
             let source_language = aggregate_source(&line_regions);
             let script = if line_regions
                 .iter()
@@ -2013,10 +2078,6 @@ impl Pipeline {
             } else {
                 "mixed".into()
             };
-            // Region confidence already includes its detector score. Recover
-            // the recognizer confidence before applying the enclosing bubble
-            // score, otherwise line detections get penalized twice and a
-            // lower-quality whole-bubble OCR result can win by accident.
             let rec_conf = line_regions
                 .iter()
                 .map(|region| {
@@ -2033,9 +2094,27 @@ impl Pipeline {
                 .iter()
                 .map(|r| r.uncertainty)
                 .fold(0.0, f32::max);
+            let line_glitched = has_ocr_glitch(&text);
+            let needs_second_read = always_baberu
+                || line_glitched
+                || needs_baberu_second_read(&text, rec_conf, &source_language);
+            let bubble_ocr = if baberu_ready && needs_second_read {
+                Some(self.ocr_detection(
+                    config,
+                    image,
+                    *bubble_detection,
+                    explicit_source,
+                    page_prior,
+                    image_path,
+                    format!("bubble-tmp-{}", index + 1),
+                )?)
+            } else {
+                None
+            };
             let bubble_ocr = bubble_ocr.filter(|region| {
                 region.recognizer == RecognizerKind::Baberu.as_str()
-                    && region.confidence >= line_confidence
+                    && !has_ocr_glitch(&region.text)
+                    && (line_glitched || region.confidence >= line_confidence)
             });
             bubbles.push(if let Some(region) = bubble_ocr {
                 region
@@ -2168,6 +2247,7 @@ impl Pipeline {
             bubbles,
             text_lines,
             unmatched_text,
+            bubble_polygons,
             translation_handoff: TranslationHandoff {
                 target_language: target,
                 status: "pending",
@@ -2427,6 +2507,89 @@ impl Pipeline {
             return dedup_detections(all);
         }
         self.detect_rtdetr_tile(image)
+    }
+
+    fn detect_bubble_polygons(
+        &mut self,
+        config: &Config,
+        image: &RgbImage,
+    ) -> Result<Vec<(Rect, Vec<[f32; 2]>)>> {
+        let model_path = config.bubble_seg_model();
+        if !model_path.is_file() {
+            return Ok(Vec::new());
+        }
+        if self.bubble_seg.is_none() {
+            self.bubble_seg = Some(session(config, &model_path)?);
+        }
+        const INPUT: u32 = 640;
+        let lb = crate::vision::detect::letterbox_params(image.width(), image.height(), INPUT);
+        let resized = DynamicImage::ImageRgb8(image.clone())
+            .resize_exact(lb.new_w, lb.new_h, FilterType::Triangle)
+            .to_rgb8();
+        let pad_val = 114.0f32 / 255.0;
+        let plane = (INPUT * INPUT) as usize;
+        let mut data = vec![pad_val; 3 * plane];
+        let ox = lb.pad_x.round() as u32;
+        let oy = lb.pad_y.round() as u32;
+        for (y, row) in resized.rows().enumerate() {
+            let dy = (oy + y as u32).min(INPUT - 1) as usize;
+            let row_off = dy * INPUT as usize;
+            for (x, pixel) in row.enumerate() {
+                let dx = (ox + x as u32).min(INPUT - 1) as usize;
+                let idx = row_off + dx;
+                data[idx] = pixel[0] as f32 / 255.0;
+                data[plane + idx] = pixel[1] as f32 / 255.0;
+                data[2 * plane + idx] = pixel[2] as f32 / 255.0;
+            }
+        }
+        let images =
+            ort::value::Tensor::from_array((vec![1_i64, 3, INPUT as i64, INPUT as i64], data))
+                .map_err(ort_error)?;
+        let seg = self
+            .bubble_seg
+            .as_mut()
+            .expect("initialized bubble segmentation session");
+        let outputs = seg.run(ort::inputs![images]).map_err(ort_error)?;
+        if outputs.len() < 2 {
+            return Err(FukidashiError::TensorContract(format!(
+                "YOLO26s-seg expected 2 outputs, got {}",
+                outputs.len()
+            )));
+        }
+        let out0 = outputs[0].try_extract_array::<f32>().map_err(ort_error)?;
+        let out1 = outputs[1].try_extract_array::<f32>().map_err(ort_error)?;
+        let s0 = out0.shape();
+        let s1 = out1.shape();
+        if s0.len() != 3 || s1.len() != 4 || s0[0] != 1 || s1[0] != 1 {
+            return Err(FukidashiError::TensorContract(format!(
+                "YOLO26s-seg output shapes must be [1,40,N] and [1,32,H,W], got {s0:?}, {s1:?}"
+            )));
+        }
+        let out0_slice = out0.as_slice().ok_or_else(|| {
+            FukidashiError::TensorContract("YOLO26s-seg output0 is not contiguous".into())
+        })?;
+        let out1_slice = out1.as_slice().ok_or_else(|| {
+            FukidashiError::TensorContract("YOLO26s-seg output1 is not contiguous".into())
+        })?;
+        let objects = crate::vision::detect::decode_yolo26_seg(
+            out0_slice,
+            s0[1],
+            s0[2],
+            out1_slice,
+            s1[1],
+            s1[2],
+            s1[3],
+            image.width(),
+            image.height(),
+            INPUT,
+            0.25,
+            0.45,
+        )?;
+        Ok(objects
+            .into_iter()
+            .filter(|o| o.label == 2 && o.polygon.len() >= 3)
+            .map(|o| (o.bbox, o.polygon))
+            .collect())
     }
 
     fn detect_rtdetr_tile(&mut self, image: &RgbImage) -> Result<Vec<Detection>> {
@@ -3703,44 +3866,55 @@ fn aggregate_source(b: &[OcrRegion]) -> String {
 /// OCR has enough words and sentence-like evidence to justify translation.
 #[cfg_attr(not(feature = "onnx"), allow(dead_code))]
 fn is_sentence_like_latin_ocr(region: &OcrRegion) -> bool {
-    const MIN_CONFIDENCE: f32 = 0.70;
+    const MIN_CONFIDENCE: f32 = 0.68;
     let text = region.text.trim();
-    if region.confidence < MIN_CONFIDENCE || text.len() < 12 {
+    if region.confidence < MIN_CONFIDENCE || text.len() < 8 {
         return false;
     }
     let latin_letters = text.chars().filter(|ch| ch.is_ascii_alphabetic()).count();
     let letters = text.chars().filter(|ch| ch.is_alphabetic()).count();
-    if latin_letters < 10 || letters == 0 || latin_letters * 100 < letters * 65 {
+    if latin_letters < 6 || letters == 0 || latin_letters * 100 < letters * 65 {
         return false;
     }
     let words = text
         .split_whitespace()
         .map(|word| word.trim_matches(|ch: char| !ch.is_ascii_alphabetic()))
-        .filter(|word| !word.is_empty() && word.chars().all(|ch| ch.is_ascii_alphabetic()))
+        .filter(|word| {
+            !word.is_empty()
+                && word
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphabetic() || ch == '\'' || ch == '’')
+        })
         .collect::<Vec<_>>();
-    if words.len() < 3 {
-        return false;
-    }
-    let has_sentence_punctuation = text.chars().any(|ch| ".?!,:;'\"".contains(ch));
+    let has_sentence_punctuation = text.chars().any(|ch| ".?!,:;'\"…".contains(ch));
+    let has_dialogue_contraction =
+        text.contains('\'') || text.contains('’') || text.contains("...");
     let stopword_hits = words
         .iter()
         .filter(|word| {
+            let lower = word.to_ascii_lowercase();
+            let base = lower.split(['\'', '’']).next().unwrap_or(&lower);
             matches!(
-                word.to_ascii_lowercase().as_str(),
+                base,
                 "a" | "an"
                     | "and"
                     | "are"
                     | "but"
                     | "for"
+                    | "get"
                     | "got"
                     | "he"
                     | "i"
                     | "in"
                     | "is"
                     | "it"
+                    | "my"
+                    | "no"
+                    | "not"
                     | "of"
                     | "on"
                     | "she"
+                    | "so"
                     | "that"
                     | "the"
                     | "this"
@@ -3749,12 +3923,20 @@ fn is_sentence_like_latin_ocr(region: &OcrRegion) -> bool {
                     | "was"
                     | "we"
                     | "were"
+                    | "what"
+                    | "why"
                     | "with"
                     | "you"
             )
         })
         .count();
-    has_sentence_punctuation || stopword_hits >= 2
+    if words.len() >= 3 {
+        has_sentence_punctuation || stopword_hits >= 2
+    } else if words.len() == 2 {
+        (has_sentence_punctuation || has_dialogue_contraction) && stopword_hits >= 1
+    } else {
+        false
+    }
 }
 
 #[cfg(feature = "onnx")]
@@ -3856,6 +4038,79 @@ fn associate_text_lines(bubbles: &[Detection], lines: &[Detection]) -> Vec<Vec<u
         }
     }
     associations
+}
+
+#[cfg(feature = "onnx")]
+fn dedup_consecutive_ocr_lines<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    let mut out: Vec<&'a str> = Vec::with_capacity(lines.len());
+    let mut prev_norm = String::new();
+    for &line in lines {
+        let norm: String = line
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        if !norm.is_empty() && norm == prev_norm {
+            continue;
+        }
+        prev_norm = norm;
+        out.push(line);
+    }
+    out
+}
+
+#[cfg(feature = "onnx")]
+fn has_ocr_glitch(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    // Runaway single character repetition (e.g. "いいいいい...")
+    let mut last_ch = '\0';
+    let mut run = 0usize;
+    for ch in trimmed.chars().filter(|c| !c.is_whitespace()) {
+        if ch == last_ch {
+            run += 1;
+            if run >= 6 && !matches!(ch, '.' | '…' | '-' | '—' | '!' | '?') {
+                return true;
+            }
+        } else {
+            last_ch = ch;
+            run = 1;
+        }
+    }
+    // Repeated multi-word clause back-to-back (e.g. "DAMN, WHAT A PRETTY PUSSY. DAMN, WHAT A PRETTY PUSSY.")
+    let words: Vec<String> = trimmed
+        .split_whitespace()
+        .map(|w| w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>())
+        .filter(|w| !w.is_empty())
+        .collect();
+    for span in 3..=(words.len() / 2).min(10) {
+        for start in 0..=words.len() - span * 2 {
+            if words[start..start + span] == words[start + span..start + span * 2] {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(feature = "onnx")]
+fn needs_baberu_second_read(text: &str, rec_conf: f32, source_language: &str) -> bool {
+    let has_cjk = text.chars().any(|c| {
+        let code = c as u32;
+        matches!(code, 0x3040..=0x30FF | 0x3400..=0x9FFF | 0xAC00..=0xD7AF)
+    });
+    if has_cjk || matches!(source_language, "ja" | "zh-hans" | "zh-hant" | "ko" | "mixed") {
+        return true;
+    }
+    if rec_conf < 0.88 {
+        return true;
+    }
+    if text.chars().any(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    false
 }
 
 #[cfg(feature = "onnx")]
@@ -4654,6 +4909,17 @@ mod tests {
     #[cfg(feature = "onnx")]
     fn fast_read_rejects_risky_bubbles() {
         assert!(reusable_baberu_read("Wait!", 0.94, 0.95));
+        assert_eq!(
+            dedup_consecutive_ocr_lines(&["DAMN, PRETTY.", "DAMN, PRETTY.", "REAL GENTLY."]),
+            vec!["DAMN, PRETTY.", "REAL GENTLY."]
+        );
+        assert!(has_ocr_glitch("DAMN, WHAT A PRETTY PUSSY. DAMN, WHAT A PRETTY PUSSY."));
+        assert!(has_ocr_glitch("いいいいいいいいいい"));
+        assert!(!has_ocr_glitch("WHAT A PATHETIC LOSER, NEEDING A GIRL TO PROTECT HIM."));
+        assert!(!needs_baberu_second_read("WAIT A SECOND!", 0.94, "en"));
+        assert!(needs_baberu_second_read("WAIT A SECOND!", 0.72, "en"));
+        assert!(needs_baberu_second_read("90F cup, 58cm waist", 0.95, "en"));
+        assert!(needs_baberu_second_read("やめてください", 0.99, "ja"));
         for text in ["", "90F", "150CM", "one\ntwo", "This is a much longer answer."] {
             assert!(!reusable_baberu_read(text, 0.94, 0.95));
         }
@@ -5050,6 +5316,8 @@ mod tests {
             "GOT CAUGHT UP IN THIS BUT",
             0.88
         )));
+        assert!(is_sentence_like_latin_ocr(&region("Not yet!", 0.72)));
+        assert!(is_sentence_like_latin_ocr(&region("I'm fine", 0.72)));
         assert!(!is_sentence_like_latin_ocr(&region("NEW", 0.99)));
         assert!(!is_sentence_like_latin_ocr(&region("フワッ", 0.99)));
         assert!(!is_sentence_like_latin_ocr(&region(
@@ -5235,6 +5503,7 @@ mod tests {
             bubbles: vec![region.clone()],
             text_lines: vec![region.clone()],
             unmatched_text: Vec::new(),
+            bubble_polygons: Vec::new(),
             translation_handoff: TranslationHandoff {
                 target_language: "vi".into(),
                 status: "pending",

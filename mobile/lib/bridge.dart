@@ -3,7 +3,7 @@ part of 'main.dart';
 const _device = MethodChannel('dev.yuukitake.fukidashi/files');
 typedef _Call = ffi.Pointer<Utf8> Function(ffi.Pointer<Utf8>);
 typedef _Drop = ffi.Void Function(ffi.Pointer<Utf8>);
-int autoThreads() => math.max(1, math.min(4, Platform.numberOfProcessors - 1));
+int autoThreads() => math.max(1, math.min(8, Platform.numberOfProcessors - 1));
 
 String _invoke(String input) {
   final lib = Platform.isIOS
@@ -61,6 +61,10 @@ Future<Map<String, dynamic>> core(
   };
   final ort = await _device.invokeMethod<String>('ortPath');
   if (ort != null && ort.isNotEmpty) env['ORT_DYLIB_PATH'] = ort;
+  if (Platform.isAndroid) {
+    final llama = await _device.invokeMethod<String>('llamaServerPath');
+    if (llama != null && llama.isNotEmpty) env['FUKIDASHI_LLAMA_SERVER'] = llama;
+  }
   final input = jsonEncode({
     ...req,
     '_env': env,
@@ -217,6 +221,26 @@ Future<({String path, int count})?> stagePages(String mode) async {
         if (item is File &&
             _pageExt.contains(p.extension(item.path).toLowerCase()))
           await item.copy(p.join(dir.path, p.basename(item.path)));
+      }
+    } else if (mode == 'gallery') {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.image,
+        allowMultiple: true,
+        withData: false,
+      );
+      if (result == null) return null;
+      dir = await Directory(p.join(temp.path, 'Gallery')).create();
+      var idx = 1;
+      for (final item in result.files) {
+        if (item.path == null) continue;
+        final ext = p.extension(item.name).toLowerCase();
+        final safeExt = _pageExt.contains(ext) ? ext : '.png';
+        final dst = p.join(
+          dir.path,
+          '${idx.toString().padLeft(4, '0')}$safeExt',
+        );
+        await File(item.path!).copy(dst);
+        idx++;
       }
     } else {
       final result = await FilePicker.platform.pickFiles(

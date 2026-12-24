@@ -57,6 +57,9 @@ const ENV_WHITELIST: &[&str] = &[
     "FUKIDASHI_API_TIMEOUT",
     "FUKIDASHI_API_RETRIES",
     "FUKIDASHI_API_MINIMAL",
+    "FUKIDASHI_LLAMA_SERVER",
+    "FUKIDASHI_MT_MODEL",
+    "FUKIDASHI_DECISION_QA",
 ];
 
 /// Run one desktop bridge JSON operation. Returns an owned UTF-8 JSON string;

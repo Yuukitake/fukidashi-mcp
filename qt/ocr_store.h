@@ -1,5 +1,6 @@
 #pragma once
 #include "ocr_catalog.h"
+#include "translation_catalog.h"
 #include <QtCore/QtCore>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
@@ -103,7 +104,7 @@ class OcrStore : public QObject {
         QNetworkRequest req{QUrl(entry["url"].toString())};
         req.setTransferTimeout(60000);
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
-        req.setRawHeader("User-Agent","Fukidashi-Desktop/0.2");
+        req.setRawHeader("User-Agent","Fukidashi-Desktop/0.3.0");
         reply=net.get(req);
         reply->setReadBufferSize(1024*1024);
         connect(reply,&QIODevice::readyRead,this,[this]{
@@ -127,7 +128,12 @@ class OcrStore : public QObject {
 public:
     std::function<void(double)> progress;
     std::function<void(QString)> finished;
-    static QJsonArray catalog(){return QJsonDocument::fromJson(ocrCatalog).array();}
+    static QJsonArray catalog(){
+        auto packs=QJsonDocument::fromJson(ocrCatalog).array();
+        const auto translators=QJsonDocument::fromJson(translationCatalog).array();
+        for(const auto &pack:translators)packs.append(pack);
+        return packs;
+    }
     static QVariantList inventory(const QString &folder){
         QVariantList rows;
         QSet<QString> known;

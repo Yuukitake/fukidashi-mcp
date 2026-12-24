@@ -314,13 +314,19 @@ ApplicationWindow {
      Image{source:"../fukidashi.png";sourceSize.width:85;sourceSize.height:85;Layout.alignment:Qt.AlignHCenter}
      Title{text:"Fukidashi v"+backend.version;Layout.alignment:Qt.AlignHCenter}
      Hint{text:backend.updateStatus||"Check published releases on GitHub";Layout.alignment:Qt.AlignHCenter}
-     RowLayout{Layout.alignment:Qt.AlignHCenter;Btn{text:"Check for Updates";primary:true;onClicked:backend.checkUpdates()}Btn{text:"Releases";onClicked:backend.openReleases()}}
+     Rectangle{visible:backend.updateBusy;Layout.alignment:Qt.AlignHCenter;width:280;height:8;radius:4;color:"#38383d";Rectangle{height:8;width:parent.width*backend.updateProgress;radius:4;color:app.blue}}
+     RowLayout{Layout.alignment:Qt.AlignHCenter;spacing:8
+      Btn{visible:backend.updateAvailable&&!backend.updateBusy;text:"Update to "+backend.latestVersion;primary:true;onClicked:backend.installUpdate()}
+      Btn{visible:backend.updateBusy;text:"Cancel";onClicked:backend.cancelUpdate()}
+      Btn{visible:!backend.updateBusy;text:"Check for Updates";primary:!backend.updateAvailable;onClicked:backend.checkUpdates()}
+      Btn{text:"Releases";onClicked:backend.openReleases()}
+     }
      Item{Layout.fillHeight:true}
     }
     ColumnLayout{spacing:12
      RowLayout{
-      Repeater{model:["OCR","Segment","Detection","Inpainting","Other"]
-       delegate:Btn{required property string modelData;text:modelData;primary:app.modelCategory===modelData;onClicked:app.modelCategory=modelData}
+      Repeater{model:["OCR","Segment","Detection","Inpainting","Translation","Other"]
+       delegate:Btn{required property string modelData;text:modelData==="Other"?"QA / Other":modelData;primary:app.modelCategory===modelData;onClicked:app.modelCategory=modelData}
       }
       Item{Layout.fillWidth:true}
       }
@@ -329,6 +335,12 @@ ApplicationWindow {
       Btn{text:"Choose folder…";enabled:!backend.busy;onClicked:backend.selectModels()}
       Btn{text:"Open folder";onClicked:backend.openModels()}
       Btn{text:"Refresh";enabled:!backend.busy;onClicked:backend.rescan()}
+     }
+     Hint{
+      visible:app.modelCategory==="Translation"
+      Layout.fillWidth:true
+      wrapMode:Text.WordWrap
+      text:"GGUF files download to the translation subfolder. Serve a model through llama.cpp and add its endpoint in API & Models."
      }
      Field{id:search;placeholderText:"Search by language or model name"}
      ListView{

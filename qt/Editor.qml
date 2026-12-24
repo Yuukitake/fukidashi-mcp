@@ -185,7 +185,7 @@ Item {
           b.confidence=result.confidence
           b.needs_review=result.review || result.confidence<0.75
           b.auto_flagged=b.needs_review
-          b.auto_review=result.review ? ["Verify numbers"] : []
+          b.auto_review=result.review_notes || (result.review ? ["Verify numbers"] : [])
           b.flagged=b.needs_review
           if(result.translation!==undefined){root.editText=result.translation;root.commitBubble()}
           root.changedEdit()

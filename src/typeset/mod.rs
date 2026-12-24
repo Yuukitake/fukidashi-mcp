@@ -151,15 +151,23 @@ pub fn typeset_page_with_fallbacks(
         let max = payload.max_font_size.unwrap_or(72.0);
         let mut shape = payload.shape.as_deref().unwrap_or("ellipse");
         let balloon_area = balloon_areas[index];
-        let inferred_balloon_mask = infer_balloon_mask_owned(
-            &mask_source,
-            balloon_area,
-            payload.text_bbox,
-            &balloon_areas,
-            index,
-        );
+        let polygon_mask = payload.polygon.as_deref().and_then(|polygon| {
+            polygon_balloon_mask(&mask_source, polygon, balloon_area, &balloon_areas, index)
+        });
+        let used_polygon_mask = polygon_mask.is_some();
+        let inferred_balloon_mask = if used_polygon_mask {
+            None
+        } else {
+            infer_balloon_mask_owned(
+                &mask_source,
+                balloon_area,
+                payload.text_bbox,
+                &balloon_areas,
+                index,
+            )
+        };
         let used_inferred_balloon_mask = inferred_balloon_mask.is_some();
-        let balloon_mask = inferred_balloon_mask.or_else(|| {
+        let balloon_mask = polygon_mask.or(inferred_balloon_mask).or_else(|| {
             // A dark or heavily occluded balloon may not yield a reliable
             // connected component.  If its detector rectangle overlaps a
             // neighbor, keep ownership explicit with the requested shape so
@@ -627,6 +635,82 @@ fn infer_balloon_mask_owned(
         return None;
     }
     LayoutMask::from_binary(origin_x as i32, origin_y as i32, width, height, component).ok()
+}
+
+/// Even-odd ray-casting point-in-polygon check (pixel-center coordinates).
+fn point_in_polygon(px: f32, py: f32, polygon: &[[f32; 2]]) -> bool {
+    let mut inside = false;
+    let n = polygon.len();
+    if n < 3 {
+        return false;
+    }
+    let mut j = n - 1;
+    for i in 0..n {
+        let [xi, yi] = polygon[i];
+        let [xj, yj] = polygon[j];
+        let crosses = (yi > py) != (yj > py);
+        if crosses {
+            let denom = yj - yi;
+            if denom.abs() > f32::EPSILON && px < (xj - xi) * (py - yi) / denom + xi {
+                inside = !inside;
+            }
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Rasterize an instance-segmentation bubble polygon into a `LayoutMask`.
+/// Narrow bubbles (`width < 120 px`) receive a 4 px inward erosion so glyphs
+/// keep clean breathing room away from jagged black borders; wider bubbles use
+/// the standard 2 px erosion.
+fn polygon_balloon_mask(
+    image: &RgbaImage,
+    polygon: &[[f32; 2]],
+    current_area: crate::domain::Rect,
+    all_areas: &[crate::domain::Rect],
+    current_index: usize,
+) -> Option<LayoutMask> {
+    let bounds = crate::vision::detect::polygon_bounds(polygon)?
+        .clip(image.width() as f32, image.height() as f32)?;
+    let origin_x = bounds.x1.floor().max(0.0) as u32;
+    let origin_y = bounds.y1.floor().max(0.0) as u32;
+    let end_x = bounds.x2.ceil().min(image.width() as f32) as u32;
+    let end_y = bounds.y2.ceil().min(image.height() as f32) as u32;
+    let width = usize::try_from(end_x.saturating_sub(origin_x)).ok()?;
+    let height = usize::try_from(end_y.saturating_sub(origin_y)).ok()?;
+    if width < 8 || height < 8 {
+        return None;
+    }
+    let mut pixels = vec![false; width.saturating_mul(height)];
+    let mut inside_count = 0usize;
+    for y in origin_y..end_y {
+        let py = y as f32 + 0.5;
+        for x in origin_x..end_x {
+            let px = x as f32 + 0.5;
+            if point_in_polygon(px, py, polygon)
+                && pixel_owned_by_center(x, y, current_area, all_areas, current_index)
+            {
+                let local_x = (x - origin_x) as usize;
+                let local_y = (y - origin_y) as usize;
+                pixels[local_y * width + local_x] = true;
+                inside_count += 1;
+            }
+        }
+    }
+    if inside_count < 24 {
+        return None;
+    }
+    let erosion_radius = if (bounds.x2 - bounds.x1) < 120.0 { 4 } else { 2 };
+    LayoutMask::from_binary_with_erosion(
+        origin_x as i32,
+        origin_y as i32,
+        width,
+        height,
+        pixels,
+        erosion_radius,
+    )
+    .ok()
 }
 
 /// Build a geometry-only ownership mask when pixels cannot identify a
@@ -1421,6 +1505,7 @@ mod tests {
                 y2: 120.0,
             },
             bubble_bbox: None,
+            polygon: None,
             text_bbox: None,
             padding: None,
             text: text.into(),
@@ -1462,6 +1547,36 @@ mod tests {
             image.put_pixel(width - 16, y, Rgba([0, 0, 0, 255]));
         }
         image
+    }
+
+    #[test]
+    fn polygon_balloon_mask_uses_stronger_erosion_for_narrow_bubbles() {
+        let image = RgbaImage::from_pixel(200, 220, Rgba([255, 255, 255, 255]));
+        // Narrow 70px-wide jagged bubble similar to AZUSA!
+        let polygon = vec![
+            [60.0, 20.0],
+            [100.0, 20.0],
+            [115.0, 60.0],
+            [110.0, 160.0],
+            [95.0, 200.0],
+            [65.0, 200.0],
+            [50.0, 160.0],
+            [45.0, 60.0],
+        ];
+        let area = Rect {
+            x1: 45.0,
+            y1: 20.0,
+            x2: 115.0,
+            y2: 200.0,
+        };
+        let mask = polygon_balloon_mask(&image, &polygon, area, &[area], 0)
+            .expect("narrow polygon should produce a layout mask");
+        assert!(mask.contains_pixel(80, 100));
+        assert!(!mask.contains_pixel(46, 22));
+        // Narrow bubble (<120px) must erode 4px inward.
+        let eroded = mask.eroded(4).expect("4px eroded narrow mask");
+        assert!(eroded.contains_pixel(80, 100));
+        assert!(!eroded.contains_pixel(47, 60));
     }
 
     #[test]
@@ -1583,6 +1698,7 @@ mod tests {
             fallback_font_paths: Vec::new(),
             bbox: area,
             bubble_bbox: Some(area),
+            polygon: None,
             text_bbox: Some(text_bbox),
             padding: Some(4.0),
             text: "Mask text".into(),
@@ -1648,6 +1764,7 @@ mod tests {
             fallback_font_paths: Vec::new(),
             bbox,
             bubble_bbox: Some(bbox),
+            polygon: None,
             text_bbox: None,
             padding: Some(4.0),
             text: text.to_owned(),

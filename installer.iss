@@ -3,16 +3,18 @@
 ; =====================================================================
 
 #define MyAppName "Fukidashi"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "Yozora"
-#define MyAppURL "https://github.com/Kyokkei/fukidashi-mcp"
+#define MyAppURL "https://github.com/Yuukitake/fukidashi-mcp"
 #define MyAppExeName "fukidashi-editor.exe"
+#define MyAppDesktopName "fukidashi-desktop.exe"
 #define MyAppMcpName "fukidashi-mcp.exe"
 
 ; Source directories
 #define RepoDir "D:\coding\fukidashi-mcp"
 #define ModelsDir "E:\Fukidashi\models"
 #define RuntimeDllDir "E:\Fukidashi\runtime\onnxruntime-gpu-1.26-cu98-jit\python\onnxruntime\capi"
+#define LlamaCppDir "D:\AI-cli\llama-cpp"
 
 [Setup]
 ; Basic Application Info
@@ -65,6 +67,7 @@ Name: "addtopath"; Description: "Add Fukidashi to user PATH environment variable
 ; --- Binaries & Helpers ---
 Source: "{#RepoDir}\target\release\{#MyAppMcpName}"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#RepoDir}\target\release\{#MyAppExeName}"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "{#RepoDir}\target\release\{#MyAppDesktopName}"; DestDir: "{app}\bin"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#RepoDir}\assets\install-skills.cmd"; DestDir: "{app}\bin"; Flags: ignoreversion
 
 ; --- License & Notices ---
@@ -87,9 +90,23 @@ Source: "{#RepoDir}\assets\fukidashi-comic-translation\SKILL.md"; DestDir: "{app
 ; --- Pre-trained ONNX Models (Detection, Inpainting, OCR) ---
 Source: "{#ModelsDir}\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
+; --- Optional Bundled llama.cpp Runtime (Zero-Setup Offline Translation & QA) ---
+Source: "{#LlamaCppDir}\llama-server.exe"; DestDir: "{app}\bin\llama-cpp"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#LlamaCppDir}\llama-server-impl.dll"; DestDir: "{app}\bin\llama-cpp"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#LlamaCppDir}\llama.dll"; DestDir: "{app}\bin\llama-cpp"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#LlamaCppDir}\llama-common.dll"; DestDir: "{app}\bin\llama-cpp"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#LlamaCppDir}\mtmd.dll"; DestDir: "{app}\bin\llama-cpp"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#LlamaCppDir}\ggml*.dll"; DestDir: "{app}\bin\llama-cpp"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#LlamaCppDir}\libomp.dll"; DestDir: "{app}\bin\llama-cpp"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#LlamaCppDir}\cublas64_12.dll"; DestDir: "{app}\bin\llama-cpp"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#LlamaCppDir}\cublasLt64_12.dll"; DestDir: "{app}\bin\llama-cpp"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#LlamaCppDir}\cudart64_12.dll"; DestDir: "{app}\bin\llama-cpp"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#LlamaCppDir}\LICENSE-LLVM-OpenMP"; DestDir: "{app}\bin\llama-cpp"; Flags: ignoreversion skipifsourcedoesntexist
+
 [Icons]
 ; Start Menu Shortcuts
 Name: "{autoprograms}\{#MyAppName}\Fukidashi Editor"; Filename: "{app}\bin\{#MyAppExeName}"; IconFilename: "{app}\assets\fukidashi.ico"
+Name: "{autoprograms}\{#MyAppName}\Fukidashi Desktop"; Filename: "{app}\bin\{#MyAppDesktopName}"; IconFilename: "{app}\assets\fukidashi.ico"; Check: FileExists(ExpandConstant('{app}\bin\{#MyAppDesktopName}'))
 Name: "{autoprograms}\{#MyAppName}\Uninstall Fukidashi"; Filename: "{uninstallexe}"; IconFilename: "{app}\assets\fukidashi.ico"
 
 ; Desktop Shortcut (if selected)

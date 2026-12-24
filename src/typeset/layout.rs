@@ -96,6 +96,17 @@ impl LayoutMask {
         height: usize,
         pixels: Vec<bool>,
     ) -> Result<Self> {
+        Self::from_binary_with_erosion(origin_x, origin_y, width, height, pixels, 2)
+    }
+
+    pub(crate) fn from_binary_with_erosion(
+        origin_x: i32,
+        origin_y: i32,
+        width: usize,
+        height: usize,
+        pixels: Vec<bool>,
+        layout_erosion_radius: usize,
+    ) -> Result<Self> {
         if width == 0 || height == 0 || pixels.len() != width.saturating_mul(height) {
             bail!("layout mask dimensions do not match its pixel buffer");
         }
@@ -105,7 +116,7 @@ impl LayoutMask {
             width,
             height,
             pixels,
-            layout_erosion_radius: 2,
+            layout_erosion_radius,
         })
     }
 
@@ -1068,10 +1079,118 @@ where
         }
         size -= 0.5;
     }
+    if let Some(hyphenated) = hyphenate_oversized_words(text) {
+        let mut retry_size = (floor + 2.0)
+            .min((max_font_size * 2.0).floor() / 2.0)
+            .max(floor);
+        while retry_size + 1e-4 >= floor {
+            let shaper = factory(retry_size)?;
+            if let Some(lines) = fit_at_size(
+                &shaper,
+                &hyphenated,
+                safe_bbox,
+                shape,
+                placement_center,
+                mask.as_ref(),
+            )? {
+                return Ok(LayoutResult {
+                    font_size: retry_size,
+                    lines,
+                    safe_bbox,
+                    padding,
+                    placement_center,
+                    safe_mask: mask,
+                });
+            }
+            retry_size -= 0.5;
+        }
+    }
     Err(crate::error::FukidashiError::TextOverflow(format!(
         "supplied text does not fit at minimum font size {min_font_size:.1}px"
     ))
     .into())
+}
+
+fn hyphenate_oversized_words(text: &str) -> Option<String> {
+    let mut changed = false;
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut current_word = String::new();
+    let flush_word = |word: &mut String, out: &mut String, changed: &mut bool| {
+        let chars: Vec<char> = word.chars().collect();
+        if chars.len() >= 10 && chars.iter().all(|c| c.is_alphabetic()) {
+            let mid = chars.len() / 2;
+            let mut split_at = mid;
+            for offset in 0..=2 {
+                for candidate in [
+                    mid.saturating_sub(offset),
+                    (mid + offset).min(chars.len() - 3),
+                ] {
+                    if candidate >= 3
+                        && candidate + 3 <= chars.len()
+                        && is_french_vowel(chars[candidate - 1])
+                        && !is_french_vowel(chars[candidate])
+                    {
+                        split_at = candidate;
+                        break;
+                    }
+                }
+                if split_at != mid {
+                    break;
+                }
+            }
+            for &ch in &chars[..split_at] {
+                out.push(ch);
+            }
+            out.push_str("- ");
+            for &ch in &chars[split_at..] {
+                out.push(ch);
+            }
+            *changed = true;
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
+    for ch in text.chars() {
+        if ch.is_alphabetic() {
+            current_word.push(ch);
+        } else {
+            if !current_word.is_empty() {
+                flush_word(&mut current_word, &mut out, &mut changed);
+            }
+            out.push(ch);
+        }
+    }
+    if !current_word.is_empty() {
+        flush_word(&mut current_word, &mut out, &mut changed);
+    }
+    changed.then_some(out)
+}
+
+fn is_french_vowel(ch: char) -> bool {
+    matches!(
+        ch.to_lowercase().next().unwrap_or(ch),
+        'a' | 'e'
+            | 'i'
+            | 'o'
+            | 'u'
+            | 'y'
+            | 'à'
+            | 'â'
+            | 'ä'
+            | 'é'
+            | 'è'
+            | 'ê'
+            | 'ë'
+            | 'î'
+            | 'ï'
+            | 'ô'
+            | 'ö'
+            | 'ù'
+            | 'û'
+            | 'ü'
+            | 'œ'
+    )
 }
 
 fn rect_intersection(left: Rect, right: Rect) -> Option<Rect> {
@@ -1666,5 +1785,13 @@ mod french_break_tests {
         let (_, breaks) = long_prose_break_data("Bonjour ! Salut ?");
         assert!(!breaks[7] && !breaks[8]);
         assert!(!breaks[15] && !breaks[16]);
+    }
+
+    #[test]
+    fn hyphenates_oversized_alphabetic_words_only() {
+        assert_eq!(super::hyphenate_oversized_words("Hello world"), None);
+        let split = super::hyphenate_oversized_words("extraordinaire").expect("should split");
+        assert!(split.contains("- "));
+        assert_eq!(split.replace("- ", ""), "extraordinaire");
     }
 }

@@ -1,6 +1,8 @@
 //! Automatic OCR, translation, and typesetting for fresh desktop imports.
 
 mod audit;
+pub(crate) mod decision_qa;
+pub(crate) mod local_mt;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -464,6 +466,24 @@ pub fn run(
     let lore = workflow.read_lore(&job).context("read desktop job lore")?;
     let font_path = ensure_vietnamese_font(&job)?;
     let mut engine = OcrEngine::default();
+    struct AnalyzedPage {
+        page_index: usize,
+        image_path: PathBuf,
+        width: u32,
+        height: u32,
+        candidates: Vec<Candidate>,
+        translatable: Vec<Candidate>,
+        analysis: PageAnalysis,
+    }
+    struct PreparedPage {
+        page_index: usize,
+        candidates: Vec<Candidate>,
+        translatable: Vec<Candidate>,
+        analysis: PageAnalysis,
+        cleaned_image: PathBuf,
+    }
+    let mut analyzed_pages: Vec<AnalyzedPage> = Vec::new();
+    let mut prepared_pages: Vec<PreparedPage> = Vec::new();
 
     for page_index in 0..page_count {
         check_cancel(cancel)?;
@@ -653,8 +673,34 @@ pub fn run(
             .filter(|candidate| candidate.translate)
             .cloned()
             .collect::<Vec<_>>();
-        let context = chapter_context(&project, page_index);
 
+        check_cancel(cancel)?;
+        analyzed_pages.push(AnalyzedPage {
+            page_index,
+            image_path,
+            width,
+            height,
+            candidates,
+            translatable,
+            analysis,
+        });
+    }
+
+    // Phase 1a complete: release OCR models once before loading LaMa.
+    engine.release_sessions();
+
+    // Phase 1b: keep LaMa warm on GPU across ALL pages (saves ~14s reload/page).
+    for AnalyzedPage {
+        page_index,
+        image_path,
+        width,
+        height,
+        mut candidates,
+        mut translatable,
+        analysis,
+    } in analyzed_pages
+    {
+        check_cancel(cancel)?;
         let mut clean_artifact = None;
         if !translatable.is_empty() {
             let original = fukidashi_mcp::domain::open_image_guessed(&image_path)?.to_rgb8();
@@ -734,6 +780,42 @@ pub fn run(
             }
         };
         check_cancel(cancel)?;
+        prepared_pages.push(PreparedPage {
+            page_index,
+            candidates,
+            translatable,
+            analysis,
+            cleaned_image,
+        });
+    }
+
+    // Phase 1b complete: release 100% of LaMa GPU VRAM before Phase 2 MT starts.
+    engine.release_sessions();
+    drop(engine);
+
+    // Phase 2: translate + render all prepared pages with exclusive GPU headroom.
+    let local_mt_session = if prepared_pages.iter().any(|p| !p.translatable.is_empty()) {
+        match local_mt::try_start(Some(config.models_dir.as_path()), settings, &progress) {
+            Ok(session) => session,
+            Err(error) => {
+                progress(format!("Local offline translator unavailable: {error:#}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    for PreparedPage {
+        page_index,
+        candidates,
+        translatable,
+        analysis,
+        cleaned_image,
+    } in prepared_pages
+    {
+        check_cancel(cancel)?;
+        let context = chapter_context(&project, page_index);
 
         let translations = if translatable.is_empty() {
             Vec::new()
@@ -756,9 +838,13 @@ pub fn run(
                 &lore, page_index + 1,
                 candidates.iter().map(|candidate| (candidate.source.as_str(), candidate.translate)),
             );
-            let translations = crate::desktop_api::translate_with_budgets(
-                settings, &lines, &context, budgets, Some(page_context),
-            )
+            let translations = if let Some(session) = local_mt_session.as_ref() {
+                session.translate_lines(settings, &lines, &context)
+            } else {
+                crate::desktop_api::translate_with_budgets(
+                    settings, &lines, &context, budgets, Some(page_context),
+                )
+            }
             .with_context(|| format!("translation failed on page {}", page_index + 1))?;
             if translations.len() != translatable.len() {
                 bail!(
@@ -803,6 +889,21 @@ pub fn run(
             } else {
                 translated.clone()
             };
+            let polygon = {
+                let target_rect = candidate.bubble_bbox.unwrap_or(candidate.bbox);
+                analysis
+                    .bubble_polygons
+                    .iter()
+                    .map(|(poly_rect, poly)| {
+                        (
+                            fukidashi_mcp::vision::detect::box_iou(target_rect, *poly_rect),
+                            poly,
+                        )
+                    })
+                    .filter(|(iou, poly)| *iou >= 0.30 && poly.len() >= 3)
+                    .max_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, poly)| poly.clone())
+            };
             bubbles.push(json!({
                 "id": candidate.id.clone(),
                 "source_text": candidate.source.clone(),
@@ -821,6 +922,7 @@ pub fn run(
                 "bbox": candidate.bbox,
                 "text_bbox": candidate.bbox,
                 "bubble_bbox": candidate.bubble_bbox,
+                "polygon": polygon,
                 "font_path": font_path,
                 "padding": 4.0,
                 "min_font_size": 7.0,
@@ -856,10 +958,24 @@ pub fn run(
         mark_page_complete(&mut project, page_index, settings)?;
         fukidashi_mcp::editor::atomic_json_save(&project_path, &project)
             .with_context(|| format!("save rendered page {}", page_index + 1))?;
-        engine.finish_heavy_call(config.session_recycle_pages());
     }
 
-    engine.release_sessions();
+    // Release local MT llama-server before Phase 3 Decision QA so VRAM never stacks.
+    drop(local_mt_session);
+    // Phase 3 Decision QA runs strictly after ONNX/LaMa sessions are released
+    // so VRAM never stacks across pipeline phases.
+    if let Err(error) = decision_qa::run_phase3(
+        &job,
+        &mut project,
+        Some(config.models_dir.as_path()),
+        &progress,
+        cancel,
+    ) {
+        progress(format!("Phase 3 QA skipped: {error:#}"));
+    } else {
+        fukidashi_mcp::editor::atomic_json_save(&project_path, &project)
+            .context("save decision QA flags")?;
+    }
     progress(format!("Automatic pass complete: {} pages", page_count));
     Ok(())
 }
@@ -1859,6 +1975,7 @@ mod tests {
             bubbles: vec![bubble],
             text_lines: vec![first, second],
             unmatched_text: Vec::new(),
+            bubble_polygons: Vec::new(),
             translation_handoff: fukidashi_mcp::vision::ocr::TranslationHandoff {
                 target_language: "vi".into(),
                 status: "pending",
@@ -2259,6 +2376,7 @@ mod tests {
             bubbles: vec![bubble],
             text_lines: lines.to_vec(),
             unmatched_text: Vec::new(),
+            bubble_polygons: Vec::new(),
             translation_handoff: fukidashi_mcp::vision::ocr::TranslationHandoff {
                 target_language: "vi".into(),
                 status: "pending",
@@ -2443,6 +2561,7 @@ mod tests {
             bubbles: Vec::new(),
             text_lines: Vec::new(),
             unmatched_text: vec![first, far_repeat, overlapping_repeat],
+            bubble_polygons: Vec::new(),
             translation_handoff: fukidashi_mcp::vision::ocr::TranslationHandoff {
                 target_language: "vi".into(),
                 status: "pending",

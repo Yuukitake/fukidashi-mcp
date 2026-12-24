@@ -38,6 +38,7 @@ class _QaEditorState extends State<QaEditor> {
   String _status = 'Ready';
   String _ink = 'black';
   double _fontSize = 24;
+  StateSetter? _inspectorRefresh;
 
   List<dynamic> get _pages => (_project['pages'] as List?) ?? const [];
   Map<String, dynamic> get _page => _pageIndex < _pages.length
@@ -385,6 +386,7 @@ class _QaEditorState extends State<QaEditor> {
           ? 'OCR and translating selection…'
           : 'Recognizing selection…';
     });
+    _inspectorRefresh?.call(() {});
     try {
       final response = await core({
         ...settings.request,
@@ -414,6 +416,7 @@ class _QaEditorState extends State<QaEditor> {
       if (mounted) setState(() => _status = 'OCR failed: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
+      _inspectorRefresh?.call(() {});
     }
   }
 
@@ -500,7 +503,7 @@ class _QaEditorState extends State<QaEditor> {
       _manual = false;
       _openInspector();
     } else {
-      _recognizeSelection(translate: true);
+      _recognizeSelection(translate: settings.hasEndpoint);
     }
   }
 
@@ -705,6 +708,7 @@ class _QaEditorState extends State<QaEditor> {
                   ),
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '${pageCount == 0 ? 0 : _pageIndex + 1} / $pageCount',
                 style: const TextStyle(fontSize: 12, color: Color(0xffaab1bf)),
@@ -915,7 +919,11 @@ class _QaEditorState extends State<QaEditor> {
                       },
                     ),
             ),
-            _bottomBar(pageCount),
+          ],
+        ),
+        bottomNavigationBar: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
             if (_status != 'Ready')
               Container(
                 width: double.infinity,
@@ -934,6 +942,7 @@ class _QaEditorState extends State<QaEditor> {
                   ),
                 ),
               ),
+            SafeArea(top: false, child: _bottomBar(pageCount)),
           ],
         ),
         floatingActionButton: selected == null
@@ -1332,17 +1341,20 @@ class _QaEditorState extends State<QaEditor> {
       useSafeArea: true,
       builder: (context) => StatefulBuilder(
         builder: (context, modalSetState) {
+          _inspectorRefresh = modalSetState;
           final bubble = _selectedBubble;
           if (bubble == null) return const SizedBox.shrink();
           final sourceOcr = (bubble['source_ocr'] ?? '').toString();
           final source = (bubble['source_text'] ?? '').toString();
-          return Padding(
-            padding: EdgeInsets.fromLTRB(
-              18,
-              12,
-              18,
-              18 + MediaQuery.viewInsetsOf(context).bottom,
-            ),
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                12,
+                18,
+                18 + MediaQuery.viewInsetsOf(context).bottom,
+              ),
             child: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1524,6 +1536,22 @@ class _QaEditorState extends State<QaEditor> {
                     },
                   ),
                   const SizedBox(height: 8),
+                  if (_busy)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: LinearProgressIndicator(),
+                    ),
+                  if (_status != 'Ready')
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        _status,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xffaab1bf),
+                        ),
+                      ),
+                    ),
                   Row(
                     children: [
                       Expanded(
@@ -1594,10 +1622,11 @@ class _QaEditorState extends State<QaEditor> {
                 ],
               ),
             ),
+            ),
           );
         },
       ),
-    );
+    ).whenComplete(() => _inspectorRefresh = null);
   }
 
   Widget _fieldLabel(String label) => Padding(

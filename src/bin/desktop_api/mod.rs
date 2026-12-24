@@ -247,7 +247,7 @@ async fn translate_async(
     let system_prompt = prompt(TRANSLATION_SYSTEM_PROMPT);
     let mut user_payload = json!({
         "lines": lines.iter().enumerate().map(|(index, text)| {
-            let mut line=json!({"index":index,"text":normalize_source_width(text)});
+            let mut line=json!({"index":index,"text":normalize_manga_all_caps(text)});
             if let Some(Some(n))=budgets.get(index) {
                 line["estimated_character_budget"]=json!(n);
             }
@@ -256,7 +256,7 @@ async fn translate_async(
             }
             line
         }).collect::<Vec<_>>(),
-        "context": context.iter().map(|(source, translation)| json!({"source": normalize_source_width(source), "translation": translation})).collect::<Vec<_>>(),
+        "context": context.iter().map(|(source, translation)| json!({"source": normalize_manga_all_caps(source), "translation": translation})).collect::<Vec<_>>(),
     });
     if let Some(lore) = lore {
         user_payload["lore"] = lore;
@@ -736,6 +736,62 @@ fn normalize_source_width(text: &str) -> String {
         .collect()
 }
 
+/// Convert ALL-CAPS English comic lettering to sentence case before MT so small
+/// local models (e.g. PLaMo-3, Hy-MT3) do not break on uppercase-only tokens.
+pub(crate) fn normalize_manga_all_caps(text: &str) -> String {
+    let normalized = normalize_source_width(text);
+    let mut letters = 0usize;
+    let mut upper = 0usize;
+    for ch in normalized.chars() {
+        let code = ch as u32;
+        if matches!(
+            code,
+            0x3040..=0x30FF | 0x3400..=0x9FFF | 0xAC00..=0xD7AF | 0x0400..=0x052F
+        ) {
+            return normalized;
+        }
+        if ch.is_alphabetic() {
+            letters += 1;
+            if ch.is_uppercase() {
+                upper += 1;
+            }
+        }
+    }
+    if letters < 6 || upper * 5 < letters * 4 {
+        return normalized;
+    }
+
+    let chars: Vec<char> = normalized.to_lowercase().chars().collect();
+    let mut out = String::with_capacity(normalized.len());
+    let mut cap_next = true;
+    for (i, &ch) in chars.iter().enumerate() {
+        let prev_alpha = i > 0 && chars[i - 1].is_alphabetic();
+        let next = chars.get(i + 1).copied();
+        let is_standalone_i = ch == 'i'
+            && !prev_alpha
+            && matches!(
+                next,
+                None | Some(' ') | Some('\'') | Some('’') | Some('.') | Some(',') | Some('!') | Some('?') | Some('…') | Some('-') | Some('—')
+            )
+            && !(matches!(next, Some('\'') | Some('’'))
+                && chars
+                    .get(i + 2)
+                    .is_some_and(|c| !matches!(c, 'm' | 'd' | 'l' | 'v' | 's')));
+        if (cap_next && ch.is_ascii_alphabetic()) || is_standalone_i {
+            out.push(ch.to_ascii_uppercase());
+            cap_next = false;
+        } else {
+            out.push(ch);
+            if matches!(ch, '.' | '!' | '?' | '…' | '\n') {
+                cap_next = true;
+            } else if ch.is_alphabetic() {
+                cap_next = false;
+            }
+        }
+    }
+    out
+}
+
 fn normalize_translation_text(target: &str, text: &str) -> String {
     if !target.trim().eq_ignore_ascii_case("vietnamese") {
         return text.to_owned();
@@ -743,6 +799,7 @@ fn normalize_translation_text(target: &str, text: &str) -> String {
     text.chars()
         .map(|character| match character {
             '\u{203B}' => '*',
+            '\u{2500}' | '\u{2501}' | '\u{2015}' | '\u{2014}' | '\u{2013}' | '\u{2212}' => '-',
             '\u{3000}' => ' ',
             '\u{301C}' => '~',
             '\u{3001}' => ',',
@@ -1262,6 +1319,29 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_all_caps_english_manga_bubbles_only() {
+        assert_eq!(
+            super::normalize_manga_all_caps(
+                "WAS IT YOU? I'M GONNA LOOSEN IT UP, OKAY... I'LL BE GENTLE!"
+            ),
+            "Was it you? I'm gonna loosen it up, okay... I'll be gentle!"
+        );
+        assert_eq!(
+            super::normalize_manga_all_caps("GHK! YOU BETTER TREAT ME GENTLY!"),
+            "Ghk! You better treat me gently!"
+        );
+        assert_eq!(
+            super::normalize_manga_all_caps("CHAPTER 12 — おはよう！"),
+            "CHAPTER 12 — おはよう！"
+        );
+        assert_eq!(super::normalize_manga_all_caps("NTR?"), "NTR?");
+        assert_eq!(
+            super::normalize_manga_all_caps("Wait, Sensei—I'm here."),
+            "Wait, Sensei—I'm here."
+        );
+    }
+
+    #[test]
     fn vietnamese_fullwidth_and_japanese_punctuation_is_normalized() {
         assert_eq!(
             super::normalize_source_width("ＣＨＡＰＴＥＲ １２ — おはよう！"),
@@ -1273,8 +1353,8 @@ mod tests {
             &[("２番口はどこ？".into(), "Cậu biết cửa số 2 ở đâu không?".into())]
         ));
         assert_eq!(
-            normalize_translation_text("Vietnamese", "※Á～～ Chuột！？　X、Y。"),
-            "*Á~~ Chuột!? X,Y."
+            normalize_translation_text("Vietnamese", "※Á─━―—–−～～ Chuột！？　X、Y。"),
+            "*Á------~~ Chuột!? X,Y."
         );
         assert_eq!(
             normalize_translation_text("Japanese", "※Ａ　～、。"),

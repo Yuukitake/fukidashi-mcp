@@ -114,6 +114,11 @@ pub struct TypesetPayload {
     /// bubble and takes precedence over `bbox` for the safe layout area.
     #[serde(default)]
     pub bubble_bbox: Option<Rect>,
+    /// Optional pixel-accurate speech bubble silhouette polygon in source image
+    /// coordinates (from bubble instance segmentation). Takes precedence over
+    /// flood-fill contour inference when present and valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub polygon: Option<Vec<[f32; 2]>>,
     /// Optional DB/RT-DETR text-line geometry used as a placement anchor.
     #[serde(default)]
     pub text_bbox: Option<Rect>,

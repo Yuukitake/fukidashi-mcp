@@ -46,6 +46,10 @@ class Settings extends ChangeNotifier {
     return services.where((s) => s['enabled'] != false).firstOrNull;
   }
 
+  bool get hasEndpoint =>
+      (_active?['endpoint'] as String? ?? '').trim().isNotEmpty &&
+      model.isNotEmpty;
+
   Map<String, dynamic> get request => {
     'endpoint': _active?['endpoint'] ?? '',
     'key': _active?['key'] ?? '',
@@ -197,29 +201,50 @@ class _ServicesScreenState extends State<ServicesScreen> {
   bool busy = false;
   String status = '';
 
+  Future<List<String>> _fetchModelIds(String rawEndpoint, String apiKey) async {
+    final endpoint = _base(rawEndpoint);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20);
+    try {
+      final request = await client.getUrl(Uri.parse('$endpoint/models'));
+      request.followRedirects = false;
+      _authorize(request, apiKey);
+      final response = await request.close().timeout(
+        const Duration(seconds: 30),
+      );
+      final body = await utf8.decoder.bind(response).join();
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
+      final decoded = jsonDecode(body);
+      final rawList = decoded is Map ? decoded['data'] : decoded;
+      if (rawList is! List) {
+        throw Exception('Endpoint returned unexpected /models format');
+      }
+      final list = rawList
+          .map((x) => x is Map ? x['id']?.toString() ?? '' : x.toString())
+          .map((x) => x.trim())
+          .where((x) => x.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
+      if (list.isEmpty) throw Exception('Endpoint returned no models');
+      return list;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<void> _fetch(Map<String, dynamic> service) async {
     setState(() {
       busy = true;
       status = 'Fetching models…';
     });
     try {
-      final endpoint = _base(service['endpoint'] as String);
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 20);
-      final request = await client.getUrl(Uri.parse('$endpoint/models'));
-      _authorize(request, service['key'] as String? ?? '');
-      final response = await request.close();
-      final body = await utf8.decoder.bind(response).join();
-      if (response.statusCode < 200 || response.statusCode >= 300)
-        throw Exception('HTTP ${response.statusCode}');
-      final list =
-          (jsonDecode(body)['data'] as List)
-              .map((x) => x['id'].toString())
-              .where((x) => x.isNotEmpty)
-              .toSet()
-              .toList()
-            ..sort();
-      if (list.isEmpty) throw Exception('Endpoint returned no models');
+      final list = await _fetchModelIds(
+        service['endpoint'] as String? ?? '',
+        service['key'] as String? ?? '',
+      );
       service['models'] = list;
       service['selected'] = list.contains(service['selected'])
           ? service['selected']
@@ -234,132 +259,13 @@ class _ServicesScreenState extends State<ServicesScreen> {
   }
 
   void _edit([Map<String, dynamic>? existing]) {
-    final formKey = GlobalKey<FormState>();
-    final id =
-        existing?['id'] as String? ??
-        DateTime.now().microsecondsSinceEpoch.toString();
-    final name = TextEditingController(
-      text: existing?['name'] as String? ?? '',
-    );
-    final endpoint = TextEditingController(
-      text: existing?['endpoint'] as String? ?? 'https://api.example.com/v1',
-    );
-    final key = TextEditingController(text: existing?['key'] as String? ?? '');
-    final models = TextEditingController(
-      text: ((existing?['models'] as List?)?.join('\n') ?? ''),
-    );
-    final alias = TextEditingController(
-      text: jsonEncode(existing?['aliases'] ?? <String, String>{}),
-    );
-    var showKey = false;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, refresh) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            20,
-            20,
-            MediaQuery.viewInsetsOf(ctx).bottom + 20,
-          ),
-          child: Form(
-            key: formKey,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    existing == null ? 'Add API service' : 'Edit service',
-                    style: Theme.of(ctx).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 16),
-                  _input(name, 'Name'),
-                  _input(
-                    endpoint,
-                    'API endpoint',
-                    validator: (v) {
-                      final uri = Uri.tryParse(v ?? '');
-                      final loopback =
-                          uri?.host == 'localhost' ||
-                          uri?.host == '127.0.0.1' ||
-                          uri?.host == '::1';
-                      return uri?.hasAuthority == true &&
-                              (uri!.scheme == 'https' ||
-                                  (uri.scheme == 'http' && loopback))
-                          ? null
-                          : 'Use HTTPS (HTTP is allowed only for localhost)';
-                    },
-                  ),
-                  TextFormField(
-                    controller: key,
-                    obscureText: !showKey,
-                    decoration: InputDecoration(
-                      labelText: 'API key',
-                      helperText: 'Stored encrypted in the OS secure store',
-                      suffixIcon: IconButton(
-                        tooltip: showKey ? 'Hide key' : 'Show key',
-                        onPressed: () => refresh(() => showKey = !showKey),
-                        icon: Icon(
-                          showKey ? Icons.visibility_off : Icons.visibility,
-                        ),
-                      ),
-                    ),
-                  ),
-                  _input(models, 'Models (one per line)'),
-                  _input(alias, 'Model aliases (JSON, optional)'),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: busy
-                        ? null
-                        : () async {
-                            if (!(formKey.currentState?.validate() ?? false))
-                              return;
-                            Map<String, String> aliases;
-                            try {
-                              aliases = Map<String, String>.from(
-                                jsonDecode(
-                                  alias.text.isEmpty ? '{}' : alias.text,
-                                ),
-                              );
-                            } catch (_) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Aliases must be a JSON object',
-                                  ),
-                                ),
-                              );
-                              return;
-                            }
-                            final chosen = models.text
-                                .split(RegExp(r'[\n,;]'))
-                                .map((s) => s.trim())
-                                .where((s) => s.isNotEmpty)
-                                .toSet()
-                                .toList();
-                            settings.putService({
-                              'id': id,
-                              'name': name.text.trim(),
-                              'endpoint': endpoint.text.trim(),
-                              'key': key.text.trim(),
-                              'models': chosen,
-                              'selected':
-                                  existing?['selected'] ??
-                                  chosen.firstOrNull ??
-                                  '',
-                              'aliases': aliases,
-                              'enabled': existing?['enabled'] ?? true,
-                            });
-                            if (ctx.mounted) Navigator.pop(ctx);
-                          },
-                    child: const Text('Save service'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+      useSafeArea: true,
+      builder: (_) => _ServiceEditorSheet(
+        existing: existing,
+        fetchModels: _fetchModelIds,
       ),
     );
   }
@@ -374,8 +280,10 @@ class _ServicesScreenState extends State<ServicesScreen> {
           IconButton(onPressed: () => _edit(), icon: const Icon(Icons.add)),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
         children: [
           for (final service in settings.services)
             Card(
@@ -404,6 +312,12 @@ class _ServicesScreenState extends State<ServicesScreen> {
                       ],
                     ),
                     Text(service['endpoint'] as String? ?? ''),
+                    if ((service['selected'] as String? ?? '').isNotEmpty)
+                      Text(
+                        'Model: ${service['selected']}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     Text(
                       (service['hasKey'] == true ||
                               (service['key'] as String? ?? '').isNotEmpty)
@@ -487,12 +401,380 @@ class _ServicesScreenState extends State<ServicesScreen> {
             Padding(padding: const EdgeInsets.all(10), child: Text(status)),
         ],
       ),
+      ),
     ),
   );
 }
 
+class _ServiceEditorSheet extends StatefulWidget {
+  const _ServiceEditorSheet({
+    required this.existing,
+    required this.fetchModels,
+  });
+
+  final Map<String, dynamic>? existing;
+  final Future<List<String>> Function(String endpoint, String key) fetchModels;
+
+  @override
+  State<_ServiceEditorSheet> createState() => _ServiceEditorSheetState();
+}
+
+class _ServiceEditorSheetState extends State<_ServiceEditorSheet> {
+  final _formKey = GlobalKey<FormState>();
+  late final String _id;
+  late final TextEditingController _name;
+  late final TextEditingController _endpoint;
+  late final TextEditingController _key;
+  late final TextEditingController _search;
+  late final TextEditingController _alias;
+  late final Set<String> _chosen;
+  late List<String> _available;
+  String _selectedModel = '';
+  bool _showKey = false;
+  bool _fetching = false;
+  String _fetchStatus = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _id =
+        e?['id'] as String? ?? DateTime.now().microsecondsSinceEpoch.toString();
+    _name = TextEditingController(text: e?['name'] as String? ?? '');
+    _endpoint = TextEditingController(
+      text: e?['endpoint'] as String? ?? 'https://api.example.com/v1',
+    );
+    _key = TextEditingController(text: e?['key'] as String? ?? '');
+    _search = TextEditingController();
+    _alias = TextEditingController(
+      text: jsonEncode(e?['aliases'] ?? <String, String>{}),
+    );
+    final saved = ((e?['models'] as List?) ?? const [])
+        .map((m) => m.toString().trim())
+        .where((m) => m.isNotEmpty)
+        .toList();
+    _chosen = saved.toSet();
+    _available = [..._chosen]..sort();
+    final sel = (e?['selected'] as String? ?? '').trim();
+    _selectedModel = _chosen.contains(sel) ? sel : (_chosen.firstOrNull ?? '');
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _endpoint.dispose();
+    _key.dispose();
+    _search.dispose();
+    _alias.dispose();
+    super.dispose();
+  }
+
+  String? _validateEndpoint(String? v) {
+    final trimmed = (v ?? '').trim();
+    final uri = Uri.tryParse(trimmed);
+    final loopback =
+        uri?.host == 'localhost' ||
+        uri?.host == '127.0.0.1' ||
+        uri?.host == '::1';
+    return uri?.hasAuthority == true &&
+            (uri!.scheme == 'https' || (uri.scheme == 'http' && loopback))
+        ? null
+        : 'Use HTTPS (HTTP is allowed only for localhost)';
+  }
+
+  Future<void> _runFetch() async {
+    final err = _validateEndpoint(_endpoint.text);
+    if (err != null) {
+      setState(() => _fetchStatus = err);
+      return;
+    }
+    setState(() {
+      _fetching = true;
+      _fetchStatus = 'Fetching models…';
+    });
+    try {
+      final fetched = await widget.fetchModels(
+        _endpoint.text.trim(),
+        _key.text.trim(),
+      );
+      if (!mounted) return;
+      final merged = {..._chosen, ...fetched}.toList()..sort();
+      setState(() {
+        _available = merged;
+        _fetchStatus = 'Fetched ${fetched.length} models. Search & tap to select.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _fetchStatus = 'Fetch failed: $e');
+    } finally {
+      if (mounted) setState(() => _fetching = false);
+    }
+  }
+
+  void _addCustomModel(String raw) {
+    final id = raw.trim();
+    if (id.isEmpty) return;
+    setState(() {
+      _chosen.add(id);
+      if (!_available.contains(id)) {
+        _available = [..._available, id]..sort();
+      }
+      if (_selectedModel.isEmpty) _selectedModel = id;
+      _search.clear();
+    });
+  }
+
+  void _toggleModel(String id, bool include) {
+    setState(() {
+      if (include) {
+        _chosen.add(id);
+        if (_selectedModel.isEmpty) _selectedModel = id;
+      } else {
+        _chosen.remove(id);
+        if (_selectedModel == id) {
+          _selectedModel = _chosen.firstOrNull ?? '';
+        }
+      }
+    });
+  }
+
+  void _setActiveModel(String id) {
+    setState(() {
+      _chosen.add(id);
+      _selectedModel = id;
+    });
+  }
+
+  void _save() {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    Map<String, String> aliases;
+    try {
+      aliases = Map<String, String>.from(
+        jsonDecode(_alias.text.isEmpty ? '{}' : _alias.text),
+      );
+    } catch (_) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Aliases must be a JSON object')),
+      );
+      return;
+    }
+    final ordered = _chosen.toList();
+    final active = ordered.contains(_selectedModel)
+        ? _selectedModel
+        : (ordered.firstOrNull ?? '');
+    final isNew = widget.existing == null;
+    settings.putService({
+      'id': _id,
+      'name': _name.text.trim(),
+      'endpoint': _endpoint.text.trim(),
+      'key': _key.text.trim(),
+      'models': ordered,
+      'selected': active,
+      'aliases': aliases,
+      'enabled': widget.existing?['enabled'] ?? true,
+    });
+    if (isNew) {
+      settings.activeServiceId = _id;
+      if (active.isNotEmpty) settings.model = active;
+      settings.save();
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _search.text.trim().toLowerCase();
+    final visible = _available
+        .where((m) => query.isEmpty || m.toLowerCase().contains(query))
+        .toList();
+    // Keep selected models pinned first so the user always sees their picks.
+    visible.sort((a, b) {
+      final aSel = _chosen.contains(a) ? 0 : 1;
+      final bSel = _chosen.contains(b) ? 0 : 1;
+      if (aSel != bSel) return aSel - bSel;
+      return a.compareTo(b);
+    });
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          MediaQuery.viewInsetsOf(context).bottom + 16,
+        ),
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  widget.existing == null ? 'Add API service' : 'Edit service',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 12),
+                _input(_name, 'Name'),
+                _input(_endpoint, 'API endpoint', validator: _validateEndpoint),
+                TextFormField(
+                  controller: _key,
+                  obscureText: !_showKey,
+                  decoration: InputDecoration(
+                    labelText: 'API key',
+                    helperText: 'Stored encrypted in the OS secure store',
+                    suffixIcon: IconButton(
+                      tooltip: _showKey ? 'Hide key' : 'Show key',
+                      onPressed: () => setState(() => _showKey = !_showKey),
+                      icon: Icon(
+                        _showKey ? Icons.visibility_off : Icons.visibility,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Text(
+                      'Models',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${_chosen.length} selected',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const Spacer(),
+                    OutlinedButton.icon(
+                      onPressed: _fetching ? null : _runFetch,
+                      icon: _fetching
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh, size: 16),
+                      label: const Text('Fetch models'),
+                    ),
+                  ],
+                ),
+                if (_fetchStatus.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      _fetchStatus,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _search,
+                  decoration: InputDecoration(
+                    hintText: 'Search or add model ID',
+                    prefixIcon: const Icon(Icons.search, size: 18),
+                    suffixIcon: _search.text.trim().isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Add model ID',
+                            icon: const Icon(Icons.add),
+                            onPressed: () => _addCustomModel(_search.text),
+                          ),
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: _addCustomModel,
+                ),
+                const SizedBox(height: 8),
+                if (visible.isNotEmpty)
+                  Container(
+                    constraints: const BoxConstraints(maxHeight: 240),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: .04),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: .12),
+                      ),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: visible.length,
+                      itemBuilder: (ctx, i) {
+                        final id = visible[i];
+                        final checked = _chosen.contains(id);
+                        final isActive = checked && _selectedModel == id;
+                        return ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                          ),
+                          leading: Checkbox(
+                            value: checked,
+                            onChanged: (v) => _toggleModel(id, v == true),
+                          ),
+                          title: Text(
+                            id,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                          subtitle: isActive
+                              ? const Text(
+                                  'Active model',
+                                  style: TextStyle(fontSize: 11),
+                                )
+                              : null,
+                          trailing: IconButton(
+                            tooltip: isActive
+                                ? 'Active model'
+                                : 'Set as active model',
+                            icon: Icon(
+                              isActive ? Icons.star : Icons.star_border,
+                              size: 18,
+                              color: isActive ? Colors.amber : null,
+                            ),
+                            onPressed: () => _setActiveModel(id),
+                          ),
+                          onTap: () => _toggleModel(id, !checked),
+                        );
+                      },
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Text(
+                      _available.isEmpty
+                          ? 'Tap "Fetch models" after entering your endpoint & key, or type a model ID above and press Add.'
+                          : 'No matching models. Tap + to add "${_search.text.trim()}" as a model ID.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Advanced (model aliases)',
+                    style: TextStyle(fontSize: 14),
+                  ),
+                  children: [_input(_alias, 'Model aliases (JSON, optional)')],
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: _fetching ? null : _save,
+                  child: const Text('Save service'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class ModelsScreen extends StatefulWidget {
-  const ModelsScreen({super.key});
+  const ModelsScreen({super.key, this.autoInstallEssentials = false});
+  final bool autoInstallEssentials;
   @override
   State<ModelsScreen> createState() => _ModelsScreenState();
 }
@@ -510,6 +792,7 @@ class _ModelsScreenState extends State<ModelsScreen> {
     'Segment',
     'Detection',
     'Inpainting',
+    'Translation',
     'Other',
   ];
 
@@ -531,6 +814,11 @@ class _ModelsScreenState extends State<ModelsScreen> {
       status = 'Could not read model catalog: $e';
     }
     if (mounted) setState(() {});
+    if (mounted && widget.autoInstallEssentials && catalog.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _installEssentials();
+      });
+    }
   }
 
   Future<bool> _isInstalled(Map<String, dynamic> pack) async {
@@ -652,7 +940,10 @@ class _ModelsScreenState extends State<ModelsScreen> {
     if (installingEssentials || working.isNotEmpty || catalog.isEmpty) return;
     final languages = {
       for (final pack in catalog.where(
-        (v) => v['category'] == 'OCR' && v['id'] != 'baberu',
+        (v) =>
+            v['category'] == 'OCR' &&
+            v['id'] != 'baberu' &&
+            v['id'] != 'hayai',
       ))
         pack['name'] as String: pack['id'] as String,
     };
@@ -676,7 +967,8 @@ class _ModelsScreenState extends State<ModelsScreen> {
       languages[language]!,
       'en',
       'latin',
-      if (languages[language] == 'ja') 'zh',
+      if (languages[language] == 'ja') ...['zh', 'baberu', 'hayai'],
+      if (languages[language] == 'en' || languages[language] == 'zh') 'baberu',
       'comic-detector-v4',
       'osd-script-detection',
       'ppocr-v5-text-detection',
@@ -730,10 +1022,31 @@ class _ModelsScreenState extends State<ModelsScreen> {
         if (!mounted) return;
         if (!await _manage(pack, install: true)) return;
       }
-      if (mounted)
+      if (mounted) {
         setState(
           () => status = 'Essentials installed and verified for $language',
         );
+        final goHome = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Models ready!'),
+            content: Text(
+              'All essential models for $language are installed and SHA-256 verified.\n\nNeed other languages (Korean, Chinese, Latin) or optional recognizers like Baberu OCR later? Open Menu → Models anytime to add more.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Stay here'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Start translating'),
+              ),
+            ],
+          ),
+        );
+        if (goHome == true && mounted) Navigator.pop(context);
+      }
     } catch (e) {
       if (mounted)
         setState(() => status = 'Essentials installation failed: $e');
@@ -876,7 +1189,7 @@ class _ModelsScreenState extends State<ModelsScreen> {
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: ChoiceChip(
-                      label: Text(c),
+                      label: Text(c == 'Other' ? 'QA / Other' : c),
                       selected: category == c,
                       onSelected: (_) => setState(() => category = c),
                     ),
@@ -1069,8 +1382,10 @@ class LanguageScreen extends StatelessWidget {
     animation: settings,
     builder: (context, _) => Scaffold(
       appBar: AppBar(title: const Text('Language & performance')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
         children: [
           DropdownButtonFormField<String>(
             initialValue: languages.contains(settings.target)
@@ -1130,8 +1445,38 @@ class LanguageScreen extends StatelessWidget {
           ),
         ],
       ),
+      ),
     ),
   );
+}
+
+const _appVersion = '0.3.0';
+
+bool _isTrustedUpdateUri(Uri uri) {
+  final host = uri.host.toLowerCase();
+  return uri.scheme == 'https' &&
+      (host == 'github.com' ||
+          host.endsWith('.github.com') ||
+          host.endsWith('.githubusercontent.com'));
+}
+
+List<int> _parseSemver(String raw) {
+  var v = raw.trim();
+  if (v.startsWith('v') || v.startsWith('V')) v = v.substring(1);
+  v = v.split(RegExp(r'[-+]')).first;
+  return v.split('.').map((part) => int.tryParse(part) ?? 0).toList();
+}
+
+bool _isNewerVersion(String latest, String current) {
+  final a = _parseSemver(latest);
+  final b = _parseSemver(current);
+  final len = a.length > b.length ? a.length : b.length;
+  for (var i = 0; i < len; i++) {
+    final av = i < a.length ? a[i] : 0;
+    final bv = i < b.length ? b[i] : 0;
+    if (av != bv) return av > bv;
+  }
+  return false;
 }
 
 class UpdatesScreen extends StatefulWidget {
@@ -1141,55 +1486,295 @@ class UpdatesScreen extends StatefulWidget {
 }
 
 class _UpdatesScreenState extends State<UpdatesScreen> {
-  String status = 'Check published Fukidashi releases';
+  static const _filesChannel = MethodChannel('dev.yuukitake.fukidashi/files');
+  String status = 'Check published Fukidashi releases on GitHub';
+  String? latestTag;
+  String? assetName;
+  String? assetUrl;
+  String? shaUrl;
+  int assetSize = 0;
   bool checking = false;
+  bool downloading = false;
+  double progress = 0;
+  HttpClient? _client;
+
+  @override
+  void dispose() {
+    _client?.close(force: true);
+    super.dispose();
+  }
+
   Future<void> _check() async {
     setState(() {
       checking = true;
       status = 'Checking for updates…';
+      latestTag = null;
+      assetName = null;
+      assetUrl = null;
+      shaUrl = null;
+      assetSize = 0;
     });
+    HttpClient? client;
     try {
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 15);
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+      _client = client;
       final req = await client.getUrl(Uri.parse(_releaseUrl));
       req.headers.set(HttpHeaders.userAgentHeader, 'Fukidashi-Mobile');
-      final response = await req.close();
+      final response = await req.close().timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
       final data =
           jsonDecode(await utf8.decoder.bind(response).join())
               as Map<String, dynamic>;
-      if (response.statusCode != 200)
-        throw Exception('HTTP ${response.statusCode}');
-      status = 'Latest release: ${data['tag_name'] ?? 'unknown'}';
+      final tag = (data['tag_name'] as String? ?? '').trim();
+      final assets = (data['assets'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+
+      Map<String, dynamic>? picked;
+      for (final a in assets) {
+        final name = (a['name'] as String? ?? '').toLowerCase();
+        if (name.endsWith('.apk') && name.contains('arm64')) {
+          picked = a;
+          break;
+        }
+      }
+      if (picked == null) {
+        for (final a in assets) {
+          final name = (a['name'] as String? ?? '').toLowerCase();
+          if (name.endsWith('.apk')) {
+            picked = a;
+            break;
+          }
+        }
+      }
+
+      Map<String, dynamic>? shaAsset;
+      if (picked != null) {
+        final targetSha = '${(picked['name'] as String).toLowerCase()}.sha256';
+        for (final a in assets) {
+          if ((a['name'] as String? ?? '').toLowerCase() == targetSha) {
+            shaAsset = a;
+            break;
+          }
+        }
+      }
+
+      latestTag = tag.isEmpty ? null : tag;
+      if (picked != null) {
+        assetName = picked['name'] as String?;
+        assetUrl = picked['browser_download_url'] as String?;
+        assetSize = (picked['size'] as num?)?.toInt() ?? 0;
+        shaUrl = shaAsset?['browser_download_url'] as String?;
+      }
+
+      if (tag.isEmpty) {
+        status = 'No release information available';
+      } else if (!_isNewerVersion(tag, _appVersion)) {
+        status = 'Up to date (v$_appVersion · latest $tag)';
+      } else if (assetUrl == null) {
+        status =
+            'New release $tag is available, but no Android APK asset is attached yet.';
+      } else {
+        final mb = assetSize > 0
+            ? ' (${(assetSize / 1048576).toStringAsFixed(1)} MB)'
+            : '';
+        status = 'Update available: $tag$mb';
+      }
     } catch (e) {
       status = 'Update check failed: $e';
+    } finally {
+      client?.close(force: true);
+      if (identical(_client, client)) _client = null;
+      if (mounted) setState(() => checking = false);
     }
-    if (mounted) setState(() => checking = false);
+  }
+
+  Future<String?> _fetchExpectedSha(HttpClient client, String url) async {
+    final uri = Uri.parse(url);
+    if (!_isTrustedUpdateUri(uri)) {
+      throw const FormatException('Untrusted checksum URL');
+    }
+    final req = await client.getUrl(uri);
+    req.headers.set(HttpHeaders.userAgentHeader, 'Fukidashi-Mobile');
+    final res = await req.close().timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) return null;
+    final body = (await utf8.decoder.bind(res).join()).trim();
+    final match = RegExp(r'^[0-9a-fA-F]{64}').firstMatch(body);
+    return match?.group(0)?.toLowerCase();
+  }
+
+  Future<void> _downloadAndInstall() async {
+    final url = assetUrl;
+    final name = assetName;
+    if (url == null || name == null || downloading) return;
+    final uri = Uri.parse(url);
+    if (!_isTrustedUpdateUri(uri)) {
+      setState(() => status = 'Refusing untrusted download URL');
+      return;
+    }
+
+    setState(() {
+      downloading = true;
+      progress = 0;
+      status = 'Preparing download…';
+    });
+
+    HttpClient? client;
+    try {
+      client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+      _client = client;
+
+      String? expectedSha;
+      if (shaUrl != null && shaUrl!.isNotEmpty) {
+        expectedSha = await _fetchExpectedSha(client, shaUrl!);
+      }
+
+      final cacheDir = await getTemporaryDirectory();
+      final updatesDir = Directory(p.join(cacheDir.path, 'updates'));
+      await updatesDir.create(recursive: true);
+      final safeName = p.basename(name);
+      final target = File(p.join(updatesDir.path, safeName));
+      if (await target.exists()) await target.delete();
+
+      final req = await client.getUrl(uri);
+      req.headers.set(HttpHeaders.userAgentHeader, 'Fukidashi-Mobile');
+      final response = await req.close().timeout(const Duration(seconds: 60));
+      if (response.statusCode != 200) {
+        throw Exception('Download failed: HTTP ${response.statusCode}');
+      }
+
+      final total = assetSize > 0
+          ? assetSize
+          : (response.contentLength > 0 ? response.contentLength : 0);
+      final sink = target.openWrite();
+      var received = 0;
+      try {
+        await for (final chunk in response) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (mounted && total > 0) {
+            final pct = (received / total).clamp(0.0, 1.0);
+            setState(() {
+              progress = pct;
+              status =
+                  'Downloading $safeName… ${(received / 1048576).toStringAsFixed(1)} / ${(total / 1048576).toStringAsFixed(1)} MB';
+            });
+          }
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+
+      if (assetSize > 0 && received != assetSize) {
+        throw Exception('Incomplete download ($received / $assetSize bytes)');
+      }
+
+      if (expectedSha != null) {
+        if (mounted) setState(() => status = 'Verifying SHA-256…');
+        final digest = await sha256.bind(target.openRead()).first;
+        if (digest.toString().toLowerCase() != expectedSha) {
+          await target.delete();
+          throw Exception('SHA-256 checksum mismatch');
+        }
+      }
+
+      if (!Platform.isAndroid) {
+        if (mounted) setState(() => status = 'Saved to ${target.path}');
+        return;
+      }
+
+      if (mounted) setState(() => status = 'Opening Android installer…');
+      final result = await _filesChannel.invokeMethod<String>('installApk', {
+        'path': target.path,
+      });
+      if (!mounted) return;
+      if (result == 'permission_required') {
+        setState(
+          () => status =
+              'Allow "Install unknown apps" for Fukidashi, then tap Install Update again.',
+        );
+      } else {
+        setState(
+          () => status =
+              'Installer opened — tap Update/Install to replace this app.',
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => status = 'Update failed: $e');
+    } finally {
+      client?.close(force: true);
+      if (identical(_client, client)) _client = null;
+      if (mounted) setState(() => downloading = false);
+    }
+  }
+
+  void _cancelDownload() {
+    _client?.close(force: true);
+    _client = null;
+    if (mounted) {
+      setState(() {
+        downloading = false;
+        status = 'Download cancelled';
+      });
+    }
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Updates')),
-    body: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _logo(64),
-            const SizedBox(height: 12),
-            const Text('Fukidashi'),
-            const SizedBox(height: 8),
-            Text(status, textAlign: TextAlign.center),
-            const SizedBox(height: 18),
-            FilledButton(
-              onPressed: checking ? null : _check,
-              child: Text(checking ? 'Checking…' : 'Check for updates'),
-            ),
-          ],
+  Widget build(BuildContext context) {
+    final canInstall =
+        latestTag != null &&
+        _isNewerVersion(latestTag!, _appVersion) &&
+        assetUrl != null;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Updates')),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _logo(64),
+              const SizedBox(height: 12),
+              const Text('Fukidashi v$_appVersion'),
+              const SizedBox(height: 8),
+              Text(status, textAlign: TextAlign.center),
+              if (downloading) ...[
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: 240,
+                  child: LinearProgressIndicator(
+                    value: progress > 0 ? progress : null,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 18),
+              if (canInstall && !downloading) ...[
+                FilledButton(
+                  onPressed: _downloadAndInstall,
+                  child: Text('Download & Install $latestTag'),
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (downloading)
+                OutlinedButton(
+                  onPressed: _cancelDownload,
+                  child: const Text('Cancel'),
+                )
+              else
+                FilledButton.tonal(
+                  onPressed: checking ? null : _check,
+                  child: Text(checking ? 'Checking…' : 'Check for updates'),
+                ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 String _base(String endpoint) {

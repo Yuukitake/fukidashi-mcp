@@ -2,8 +2,11 @@ package dev.yuukitake.fukidashi
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -19,6 +22,50 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, reply ->
                 when (call.method) {
                     "ortPath" -> reply.success(File(applicationInfo.nativeLibraryDir, "libonnxruntime.so").path)
+                    "llamaServerPath" -> {
+                        val server = File(applicationInfo.nativeLibraryDir, "libllama_server.so")
+                        reply.success(if (server.isFile) server.path else "")
+                    }
+                    "canInstallPackages" -> {
+                        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                            packageManager.canRequestPackageInstalls()
+                        reply.success(allowed)
+                    }
+                    "installApk" -> {
+                        val rawPath = call.argument<String>("path") ?: ""
+                        val updatesDir = File(cacheDir, "updates").canonicalFile
+                        val apk = File(rawPath).canonicalFile
+                        if (!apk.isFile || apk.parentFile != updatesDir ||
+                            !apk.name.endsWith(".apk", ignoreCase = true)) {
+                            reply.error("update", "Invalid update package path", null)
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            !packageManager.canRequestPackageInstalls()) {
+                            try {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(intent)
+                                reply.success("permission_required")
+                            } catch (e: Exception) {
+                                reply.error("update", e.message, null)
+                            }
+                        } else {
+                            try {
+                                val contentUri = FileProvider.getUriForFile(
+                                    this, "$packageName.fileprovider", apk
+                                )
+                                val intent = Intent(Intent.ACTION_VIEW)
+                                    .setDataAndType(contentUri, "application/vnd.android.package-archive")
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(intent)
+                                reply.success("started")
+                            } catch (e: Exception) {
+                                reply.error("update", e.message, null)
+                            }
+                        }
+                    }
                     "importFolder" -> {
                         val parent = File(call.argument<String>("parent") ?: "").canonicalFile
                         if (picker != null || parent.parentFile != File(filesDir, "temp").canonicalFile ||

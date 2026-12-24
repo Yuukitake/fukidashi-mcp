@@ -101,7 +101,9 @@ fn handle_input(input: &str) -> Result<Value> {
                 if let Some(v) = req["target"].as_str() {
                     s.target = v.into()
                 }
-                crate::desktop_api::validate_api_settings(&s)?;
+                if !crate::desktop_auto::local_mt::should_use_local_mt(&s) {
+                    crate::desktop_api::validate_api_settings(&s)?;
+                }
                 event("Running OCR and translation");
                 crate::desktop_auto::run(&job, &s, |v| event(&v), &AtomicBool::new(false))?;
             }
