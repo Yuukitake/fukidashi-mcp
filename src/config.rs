@@ -1,6 +1,6 @@
 use std::{
-    env, fs,
     collections::HashMap,
+    env, fs,
     path::{Path, PathBuf},
 };
 
@@ -13,8 +13,11 @@ thread_local! {
 pub fn runtime_var_os(name: &str) -> Option<std::ffi::OsString> {
     RUNTIME_OVERRIDES.with(|overrides| {
         let overrides = overrides.borrow();
-        if let Some(value) = overrides.get(name) { value.clone() }
-        else { env::var_os(name) }
+        if let Some(value) = overrides.get(name) {
+            value.clone()
+        } else {
+            env::var_os(name)
+        }
     })
 }
 
@@ -37,8 +40,11 @@ pub fn with_runtime_overrides<T>(
             RUNTIME_OVERRIDES.with(|slot| {
                 let mut slot = slot.borrow_mut();
                 for (key, value) in self.0.drain() {
-                    if let Some(previous) = value { slot.insert(key, previous); }
-                    else { slot.remove(&key); }
+                    if let Some(previous) = value {
+                        slot.insert(key, previous);
+                    } else {
+                        slot.remove(&key);
+                    }
                 }
             });
         }
@@ -301,12 +307,16 @@ impl Config {
         self.models_dir.join("ocr/manga-ocr-mobile-onnx/vocab.txt")
     }
     pub fn english_model(&self) -> PathBuf {
-        if let Some(path) = env_path(ENV_OCR_CUSTOM_EN_MODEL) { return absolute_lossy(&path); }
+        if let Some(path) = env_path(ENV_OCR_CUSTOM_EN_MODEL) {
+            return absolute_lossy(&path);
+        }
         self.models_dir
             .join("ocr/ppocr-v5-onnx/en_PP-OCRv5_rec_mobile_infer.onnx")
     }
     pub fn english_dictionary(&self) -> PathBuf {
-        if let Some(path) = env_path(ENV_OCR_CUSTOM_EN_DICT) { return absolute_lossy(&path); }
+        if let Some(path) = env_path(ENV_OCR_CUSTOM_EN_DICT) {
+            return absolute_lossy(&path);
+        }
         self.models_dir
             .join("ocr/ppocr-v5-onnx/ppocrv5_en_dict.txt")
     }
@@ -317,7 +327,10 @@ impl Config {
             "korean" => (ENV_OCR_CUSTOM_KO_MODEL, ENV_OCR_CUSTOM_KO_DICT),
             _ => return None,
         };
-        Some((absolute_lossy(&env_path(model)?), absolute_lossy(&env_path(dictionary)?)))
+        Some((
+            absolute_lossy(&env_path(model)?),
+            absolute_lossy(&env_path(dictionary)?),
+        ))
     }
     pub fn baberu_dir(&self) -> PathBuf {
         self.models_dir.join("ocr/baberu-ocr")

@@ -120,15 +120,18 @@ pub fn box_iou(a: Rect, b: Rect) -> f32 {
 }
 
 /// Merge detections from overlapping tiles using class-aware greedy NMS.
-pub fn merge_tiled_detections(mut detections: Vec<Detection>, iou_threshold: f32) -> Vec<Detection> {
+pub fn merge_tiled_detections(
+    mut detections: Vec<Detection>,
+    iou_threshold: f32,
+) -> Vec<Detection> {
     let iou_threshold = iou_threshold.clamp(0.0, 1.0);
     detections.retain(|d| d.score.is_finite() && d.bbox.validate().is_ok());
     detections.sort_by(|a, b| b.score.total_cmp(&a.score));
     let mut kept: Vec<Detection> = Vec::with_capacity(detections.len());
     for candidate in detections {
-        let suppressed = kept
-            .iter()
-            .any(|k| k.label == candidate.label && box_iou(k.bbox, candidate.bbox) >= iou_threshold);
+        let suppressed = kept.iter().any(|k| {
+            k.label == candidate.label && box_iou(k.bbox, candidate.bbox) >= iou_threshold
+        });
         if !suppressed {
             kept.push(candidate);
         }
@@ -379,10 +382,18 @@ pub fn decode_yolo26_seg(
             for (k, slot) in coeffs.iter_mut().enumerate() {
                 *slot = output0[(8 + k) * num_anchors + cand.anchor];
             }
-            let px1 = (cand.box_input[0] * sx_proto).floor().clamp(0.0, proto_w as f32 - 1.0) as usize;
-            let py1 = (cand.box_input[1] * sy_proto).floor().clamp(0.0, proto_h as f32 - 1.0) as usize;
-            let px2 = (cand.box_input[2] * sx_proto).ceil().clamp(0.0, proto_w as f32) as usize;
-            let py2 = (cand.box_input[3] * sy_proto).ceil().clamp(0.0, proto_h as f32) as usize;
+            let px1 = (cand.box_input[0] * sx_proto)
+                .floor()
+                .clamp(0.0, proto_w as f32 - 1.0) as usize;
+            let py1 = (cand.box_input[1] * sy_proto)
+                .floor()
+                .clamp(0.0, proto_h as f32 - 1.0) as usize;
+            let px2 = (cand.box_input[2] * sx_proto)
+                .ceil()
+                .clamp(0.0, proto_w as f32) as usize;
+            let py2 = (cand.box_input[3] * sy_proto)
+                .ceil()
+                .clamp(0.0, proto_h as f32) as usize;
             let crop_w = px2.saturating_sub(px1);
             let crop_h = py2.saturating_sub(py1);
             if crop_w >= 2 && crop_h >= 2 {
@@ -440,16 +451,8 @@ mod tests {
                 mask[y * w + x] = true;
             }
         }
-        let poly = extract_silhouette_polygon(
-            &mask,
-            w,
-            h,
-            |x| x * 10.0,
-            |y| y * 10.0,
-            200.0,
-            200.0,
-            16,
-        );
+        let poly =
+            extract_silhouette_polygon(&mask, w, h, |x| x * 10.0, |y| y * 10.0, 200.0, 200.0, 16);
         assert!(poly.len() >= 8);
         let bounds = polygon_bounds(&poly).expect("valid polygon bounds");
         assert!(bounds.x1 >= 20.0 && bounds.x2 <= 180.0);
@@ -536,17 +539,32 @@ mod tests {
             vec![
                 Detection {
                     label: 0,
-                    bbox: Rect { x1: 10.0, y1: 10.0, x2: 110.0, y2: 110.0 },
+                    bbox: Rect {
+                        x1: 10.0,
+                        y1: 10.0,
+                        x2: 110.0,
+                        y2: 110.0,
+                    },
                     score: 0.92,
                 },
                 Detection {
                     label: 0,
-                    bbox: Rect { x1: 14.0, y1: 12.0, x2: 112.0, y2: 112.0 },
+                    bbox: Rect {
+                        x1: 14.0,
+                        y1: 12.0,
+                        x2: 112.0,
+                        y2: 112.0,
+                    },
                     score: 0.85,
                 },
                 Detection {
                     label: 1,
-                    bbox: Rect { x1: 10.0, y1: 10.0, x2: 110.0, y2: 110.0 },
+                    bbox: Rect {
+                        x1: 10.0,
+                        y1: 10.0,
+                        x2: 110.0,
+                        y2: 110.0,
+                    },
                     score: 0.80,
                 },
             ],

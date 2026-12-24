@@ -218,12 +218,15 @@ fn handle_input(input: &str) -> Result<Value> {
             event("Translating selected text");
             let source = crate::desktop_auto::correct_ocr_measurement_confusions(&raw);
             let context = crate::desktop_auto::chapter_context(&project, index);
-            let jobs_root = job.parent().context("desktop project has no parent directory")?;
+            let jobs_root = job
+                .parent()
+                .context("desktop project has no parent directory")?;
             let workflow = fukidashi_mcp::workflow::Workflow::new(jobs_root.to_path_buf())?;
-            let lore = workflow.read_desktop_lore(&job).context("read desktop project lore")?;
-            let page_context = crate::desktop_api::PageContext::from_lore(
-                &lore, index + 1, std::iter::empty(),
-            );
+            let lore = workflow
+                .read_desktop_lore(&job)
+                .context("read desktop project lore")?;
+            let page_context =
+                crate::desktop_api::PageContext::from_lore(&lore, index + 1, std::iter::empty());
             let translations = crate::desktop_api::translate_with_budgets(
                 &settings,
                 &[source.clone()],

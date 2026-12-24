@@ -22,7 +22,11 @@ impl Requirement {
     }
 
     pub(super) fn review_note(&self) -> String {
-        let label = if self.name { "Check character name" } else { "Check glossary term" };
+        let label = if self.name {
+            "Check character name"
+        } else {
+            "Check glossary term"
+        };
         format!("{label} {} ({})", self.source, self.forms.join(" / "))
     }
 }
@@ -97,13 +101,22 @@ pub(super) fn for_line(lore: &Value, source: &str) -> Vec<Requirement> {
 
     for character in lore["characters"].as_array().into_iter().flatten() {
         let names = character["names"]
-            .as_array().into_iter().flatten().filter_map(Value::as_str)
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
             .collect::<Vec<_>>();
-        let forms = names.iter().filter(|alias| {
-            let alias = normalized(alias);
-            alias.chars().any(|c| c.is_alphabetic())
-                && alias.chars().all(|c| matches!(c, ' ' | '.' | '\'' | '’') || latin_boundary(c))
-        }).map(|alias| (*alias).to_owned()).collect::<Vec<_>>();
+        let forms = names
+            .iter()
+            .filter(|alias| {
+                let alias = normalized(alias);
+                alias.chars().any(|c| c.is_alphabetic())
+                    && alias
+                        .chars()
+                        .all(|c| matches!(c, ' ' | '.' | '\'' | '’') || latin_boundary(c))
+            })
+            .map(|alias| (*alias).to_owned())
+            .collect::<Vec<_>>();
         if forms.is_empty() {
             continue;
         }
@@ -111,16 +124,21 @@ pub(super) fn for_line(lore: &Value, source: &str) -> Vec<Requirement> {
             occurrences(&text, &normalized(alias))
                 .any(|span| !covered.iter().any(|existing| overlaps(existing, &span)))
         }) {
-            if let Some(existing) = requirements.iter_mut().find(|rule| {
-                rule.name && normalized(&rule.source) == normalized(alias)
-            }) {
+            if let Some(existing) = requirements
+                .iter_mut()
+                .find(|rule| rule.name && normalized(&rule.source) == normalized(alias))
+            {
                 for form in forms {
                     if !existing.forms.contains(&form) {
                         existing.forms.push(form);
                     }
                 }
             } else {
-                requirements.push(Requirement { source: (*alias).to_owned(), forms, name: true });
+                requirements.push(Requirement {
+                    source: (*alias).to_owned(),
+                    forms,
+                    name: true,
+                });
             }
         }
     }
@@ -139,8 +157,18 @@ mod tests {
         });
         let rules = for_line(&lore, "ANNOUNCEMENT: 健太 took the STRAP‑ON.");
         assert_eq!(rules.len(), 2);
-        assert!(rules.iter().all(|rule| rule.satisfied("Kenta lấy đồ giả có đai.")));
-        assert_eq!(rules.iter().filter(|rule| !rule.satisfied("Cậu lấy đồ giả có đai.")).count(), 1);
+        assert!(
+            rules
+                .iter()
+                .all(|rule| rule.satisfied("Kenta lấy đồ giả có đai."))
+        );
+        assert_eq!(
+            rules
+                .iter()
+                .filter(|rule| !rule.satisfied("Cậu lấy đồ giả có đai."))
+                .count(),
+            1
+        );
     }
 
     #[test]

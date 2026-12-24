@@ -73,9 +73,9 @@ fn run_headless_qa(project_dir: Option<PathBuf>) -> i32 {
         }
     };
     let project_path = job.join("project.json");
-    let mut project: serde_json::Value = match std::fs::read(&project_path).and_then(|b| {
-        serde_json::from_slice(&b).map_err(std::io::Error::other)
-    }) {
+    let mut project: serde_json::Value = match std::fs::read(&project_path)
+        .and_then(|b| serde_json::from_slice(&b).map_err(std::io::Error::other))
+    {
         Ok(v) => v,
         Err(error) => {
             eprintln!("cannot read {}: {error}", project_path.display());

@@ -72,7 +72,12 @@ fn accepts_japanese_reread(
             && confidence >= 0.88
             && count >= 4
             && reread.chars().count() == count
-            && original.chars().zip(reread.chars()).filter(|(a, b)| a != b).count() == 1;
+            && original
+                .chars()
+                .zip(reread.chars())
+                .filter(|(a, b)| a != b)
+                .count()
+                == 1;
     }
     // Short readings with matching edge characters can differ on a single
     // attached stroke or small kana. Unrelated readings require stronger evidence.
@@ -111,7 +116,10 @@ fn accepts_japanese_reread(
 fn might_be_truncated_english(text: &str) -> bool {
     !text.ends_with(['.', '?', '!', '…'])
         && text.split_whitespace().count() >= 6
-        && text.chars().filter(|ch| ch.is_alphabetic()).all(|ch| ch.is_ascii())
+        && text
+            .chars()
+            .filter(|ch| ch.is_alphabetic())
+            .all(|ch| ch.is_ascii())
 }
 
 #[cfg(any(feature = "onnx", test))]
@@ -311,7 +319,8 @@ fn vietnamese_measurements(source: &str) -> Option<String> {
 
 pub(crate) fn checked_translation(source: &str, translated: &str, target: &str) -> String {
     let result = preserve_measurement_tokens(source, translated);
-    if is_vietnamese_target(target) && !translated.trim().is_empty()
+    if is_vietnamese_target(target)
+        && !translated.trim().is_empty()
         && numeric_mismatch(source, &result)
         && let Some(recovered) = vietnamese_measurements(source)
     {
@@ -321,7 +330,10 @@ pub(crate) fn checked_translation(source: &str, translated: &str, target: &str) 
 }
 
 pub(crate) fn is_vietnamese_target(target: &str) -> bool {
-    matches!(target.trim().to_lowercase().as_str(), "vi" | "vi-vn" | "vietnamese" | "tiếng việt")
+    matches!(
+        target.trim().to_lowercase().as_str(),
+        "vi" | "vi-vn" | "vietnamese" | "tiếng việt"
+    )
 }
 
 fn leaked_cjk_translation(source: &str, translated: &str) -> bool {
@@ -341,8 +353,12 @@ fn leaked_cjk_translation(source: &str, translated: &str) -> bool {
 }
 
 fn guard_automatic_vietnamese_leaks(page: &mut Value, target: &str) {
-    if !is_vietnamese_target(target) { return; }
-    let Some(bubbles) = page.get_mut("bubbles").and_then(Value::as_array_mut) else { return; };
+    if !is_vietnamese_target(target) {
+        return;
+    }
+    let Some(bubbles) = page.get_mut("bubbles").and_then(Value::as_array_mut) else {
+        return;
+    };
     for bubble in bubbles {
         if bubble.get("manual").and_then(Value::as_bool) == Some(true)
             || bubble.get("preserve_source").and_then(Value::as_bool) == Some(true)
@@ -581,7 +597,8 @@ pub fn run(
                     };
                     let crop = crop_at(item.bbox);
                     let lettering = ink.map(crop_at);
-                    if english_caption && let Some(lettering) = &lettering
+                    if english_caption
+                        && let Some(lettering) = &lettering
                         && let Ok(rows) = engine.reread_english_caption_tail(&config, lettering)
                         && let Some(ending) = confirmed_english_ending(&item.source, &rows)
                     {
@@ -589,12 +606,8 @@ pub fn run(
                         continue;
                     }
                     if (japanese || english_caption)
-                        && let Ok(Some(read)) = engine.reread_dialogue(
-                            &config,
-                            &crop,
-                            lettering.as_ref(),
-                            japanese,
-                        )
+                        && let Ok(Some(read)) =
+                            engine.reread_dialogue(&config, &crop, lettering.as_ref(), japanese)
                     {
                         let accepted = if japanese {
                             accepts_japanese_reread(
@@ -835,14 +848,21 @@ pub fn run(
                 .map(|c| fukidashi_mcp::domain::character_budget(c.bbox))
                 .collect();
             let page_context = crate::desktop_api::PageContext::from_lore(
-                &lore, page_index + 1,
-                candidates.iter().map(|candidate| (candidate.source.as_str(), candidate.translate)),
+                &lore,
+                page_index + 1,
+                candidates
+                    .iter()
+                    .map(|candidate| (candidate.source.as_str(), candidate.translate)),
             );
             let translations = if let Some(session) = local_mt_session.as_ref() {
                 session.translate_lines(settings, &lines, &context)
             } else {
                 crate::desktop_api::translate_with_budgets(
-                    settings, &lines, &context, budgets, Some(page_context),
+                    settings,
+                    &lines,
+                    &context,
+                    budgets,
+                    Some(page_context),
                 )
             }
             .with_context(|| format!("translation failed on page {}", page_index + 1))?;
@@ -1148,7 +1168,9 @@ fn deduplicate_dialogue(candidates: Vec<Candidate>) -> Vec<Candidate> {
         });
         if let Some(index) = duplicate {
             let previous = &kept[index];
-            if (candidate.translate, candidate.confidence) > (previous.translate, previous.confidence) {
+            if (candidate.translate, candidate.confidence)
+                > (previous.translate, previous.confidence)
+            {
                 kept[index] = candidate;
             }
         } else {
@@ -1317,8 +1339,7 @@ fn trusted_for_automatic_translation(
             }
         })
         .sum();
-    if !(area_fraction > 0.03 && content_weight < 8
-        || span_fraction > 0.55 && content_weight < 12)
+    if !(area_fraction > 0.03 && content_weight < 8 || span_fraction > 0.55 && content_weight < 12)
     {
         return true;
     }
@@ -1384,9 +1405,8 @@ fn obscured_after_cleaning(
     let dy = (bbox.y2 - bbox.y1) * 0.12;
     let x = (bbox.x1 + dx) as u32..(bbox.x2 - dx) as u32;
     let y = (bbox.y1 + dy) as u32..(bbox.y2 - dy) as u32;
-    let luminance = |p: &image::Rgb<u8>| {
-        299 * u32::from(p[0]) + 587 * u32::from(p[1]) + 114 * u32::from(p[2])
-    };
+    let luminance =
+        |p: &image::Rgb<u8>| 299 * u32::from(p[0]) + 587 * u32::from(p[1]) + 114 * u32::from(p[2]);
     let mut before = 0_u64;
     let mut after = 0_u64;
     let mut retained = 0_u64;
@@ -1650,7 +1670,12 @@ pub(crate) fn chapter_context(project: &Value, before_index: usize) -> Vec<(Stri
     context
 }
 
-fn render_page(job: &Path, project: &mut Value, index: usize, cancel: &AtomicBool) -> Result<Value> {
+fn render_page(
+    job: &Path,
+    project: &mut Value,
+    index: usize,
+    cancel: &AtomicBool,
+) -> Result<Value> {
     check_cancel(cancel)?;
     let page = project
         .get("pages")
@@ -1757,7 +1782,10 @@ mod tests {
         super::guard_automatic_vietnamese_leaks(&mut page, "tiếng việt");
         assert_eq!(page["bubbles"][0]["preserve_source"], true);
         assert_eq!(page["bubbles"][0]["needs_review"], true);
-        assert_eq!(page["bubbles"][0]["translation"], "无论防止你忘记我帮你记上吧！");
+        assert_eq!(
+            page["bubbles"][0]["translation"],
+            "无论防止你忘记我帮你记上吧！"
+        );
         assert_eq!(page["bubbles"][1]["translation"], "Xin chào!");
         assert_eq!(page["bubbles"][2]["text"], "custom");
     }
@@ -2078,24 +2106,55 @@ mod tests {
     #[test]
     fn collapses_nested_duplicate_reads_but_keeps_dialogue_in_separate_balloons() {
         let bounds = |x1, y1, x2, y2| Rect { x1, y1, x2, y2 };
-        let first = region("bubble", "おっぱい…", bounds(10.0, 10.0, 80.0, 115.0), 0.91, 0);
-        let nested = region("line", "おっぱい...", bounds(20.0, 24.0, 70.0, 90.0), 0.84, 1);
-        let other = region("other", "おっぱい…", bounds(110.0, 15.0, 160.0, 105.0), 0.89, 2);
+        let first = region(
+            "bubble",
+            "おっぱい…",
+            bounds(10.0, 10.0, 80.0, 115.0),
+            0.91,
+            0,
+        );
+        let nested = region(
+            "line",
+            "おっぱい...",
+            bounds(20.0, 24.0, 70.0, 90.0),
+            0.84,
+            1,
+        );
+        let other = region(
+            "other",
+            "おっぱい…",
+            bounds(110.0, 15.0, 160.0, 105.0),
+            0.89,
+            2,
+        );
         let candidates = [first, nested, other]
             .iter()
             .filter_map(|item| bubble_candidate(item, None, "dialogue", 250, 350, false))
             .collect();
         let unique = deduplicate_dialogue(candidates);
-        assert_eq!(unique.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["bubble", "other"]);
+        assert_eq!(
+            unique.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(),
+            ["bubble", "other"]
+        );
     }
 
     #[test]
     fn english_caption_reread_can_restore_a_confirmed_ending() {
         let source = "WE JOINED THIS COMPANY TOGETHER, 6 MONTHS";
         assert!(might_be_truncated_english(source));
-        assert!(completes_english_read(source, "We joined this company together, 6 months ago.", 0.97));
-        assert!(!completes_english_read(source, "We joined this company together, 8 months ago.", 0.97));
-        assert!(!might_be_truncated_english("We joined this company together, 6 months ago."));
+        assert!(completes_english_read(
+            source,
+            "We joined this company together, 6 months ago.",
+            0.97
+        ));
+        assert!(!completes_english_read(
+            source,
+            "We joined this company together, 8 months ago.",
+            0.97
+        ));
+        assert!(!might_be_truncated_english(
+            "We joined this company together, 6 months ago."
+        ));
         let rows = [("I DID, 6 MONTHS".into(), 0.91), ("AGO.".into(), 0.95)];
         assert_eq!(
             confirmed_english_ending("THE SAME TIME I DID, 6 MONTHS", &rows).as_deref(),
@@ -2145,25 +2204,61 @@ mod tests {
         assert!(!short.translate);
         assert!(accepts_japanese_reread(&short, "え?", 0.84, false, false));
         assert!(accepts_japanese_reread(
-            &short, "なにこれ？", 0.90, true, false
+            &short,
+            "なにこれ？",
+            0.90,
+            true,
+            false
         ));
         assert!(!accepts_japanese_reread(
-            &short, "なにこれ？", 0.90, false, false
+            &short,
+            "なにこれ？",
+            0.90,
+            false,
+            false
         ));
         assert!(accepts_japanese_reread(
-            &short, "なにこれ？", 0.90, false, true
+            &short,
+            "なにこれ？",
+            0.90,
+            false,
+            true
         ));
         assert!(!accepts_japanese_reread(&short, "Huh?", 0.99, true, false));
 
         let strong = region("strong", "炎難だったね", bounds, 0.89, 0);
         let strong = bubble_candidate(&strong, None, "dialogue", 240, 320, false).unwrap();
-        assert!(accepts_japanese_reread(&strong, "災難だったね", 0.95, false, true));
-        assert!(!accepts_japanese_reread(&strong, "すぐに帰って", 0.95, false, true));
+        assert!(accepts_japanese_reread(
+            &strong,
+            "災難だったね",
+            0.95,
+            false,
+            true
+        ));
+        assert!(!accepts_japanese_reread(
+            &strong,
+            "すぐに帰って",
+            0.95,
+            false,
+            true
+        ));
 
         let weak = region("weak", "ちぐっ♥", bounds, 0.47, 0);
         let weak = bubble_candidate(&weak, None, "dialogue", 240, 320, false).unwrap();
-        assert!(accepts_japanese_reread(&weak, "ちくびっ♡", 0.73, false, true));
-        assert!(!accepts_japanese_reread(&weak, "カリ♡カッ♡", 0.73, false, true));
+        assert!(accepts_japanese_reread(
+            &weak,
+            "ちくびっ♡",
+            0.73,
+            false,
+            true
+        ));
+        assert!(!accepts_japanese_reread(
+            &weak,
+            "カリ♡カッ♡",
+            0.73,
+            false,
+            true
+        ));
 
         let repeat = region("repeat", "なんでなんでなんで", bounds, 0.73, 0);
         let line = region("line", "なんで", bounds, 0.73, 0);
@@ -2177,7 +2272,11 @@ mod tests {
         let repeat = bubble_candidate(&repeat, None, "dialogue", 240, 320, false).unwrap();
         assert!(!repeat.translate);
         assert!(accepts_japanese_reread(
-            &repeat, "なんで、なんで、なんで", 0.93, true, false
+            &repeat,
+            "なんで、なんで、なんで",
+            0.93,
+            true,
+            false
         ));
     }
 

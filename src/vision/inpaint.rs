@@ -341,22 +341,33 @@ struct Component {
 }
 
 #[cfg(feature = "onnx")]
-pub fn balloon_lettering(image: &RgbImage, region: crate::domain::Rect) -> Option<crate::domain::Rect> {
+pub fn balloon_lettering(
+    image: &RgbImage,
+    region: crate::domain::Rect,
+) -> Option<crate::domain::Rect> {
     let r = region.clip(image.width() as f32, image.height() as f32)?;
     let (x, y) = (r.x1 as u32, r.y1 as u32);
-    let (w, h) = ((r.x2.ceil() as u32 - x) as usize, (r.y2.ceil() as u32 - y) as usize);
+    let (w, h) = (
+        (r.x2.ceil() as u32 - x) as usize,
+        (r.y2.ceil() as u32 - y) as usize,
+    );
     if w < 24 || h < 24 || w * h > 4_000_000 {
         return None;
     }
-    let ink: Vec<_> = (0..w*h).map(|i| {
-        let p = image.get_pixel(x + (i%w) as u32, y + (i/w) as u32);
-        p[1] < 165
-    }).collect();
-    let dark = ink.iter().filter(|p| **p).count() > ink.len()/2;
+    let ink: Vec<_> = (0..w * h)
+        .map(|i| {
+            let p = image.get_pixel(x + (i % w) as u32, y + (i / w) as u32);
+            p[1] < 165
+        })
+        .collect();
+    let dark = ink.iter().filter(|p| **p).count() > ink.len() / 2;
     let binary: Vec<_> = ink.iter().map(|p| *p != dark).collect();
     let components = connected_components(&binary, w, h);
     // Require evidence of a surrounding outline before tightening a user crop.
-    if !components.iter().any(|c| c.height*3 > h*2 || c.width*5 > w*4 && c.height*3 > h) {
+    if !components
+        .iter()
+        .any(|c| c.height * 3 > h * 2 || c.width * 5 > w * 4 && c.height * 3 > h)
+    {
         return None;
     }
     let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
@@ -365,25 +376,36 @@ pub fn balloon_lettering(image: &RgbImage, region: crate::domain::Rect) -> Optio
         // from the frame. Reject peripheral fragments by their centres.
         let cx = (c.min_x + c.max_x) as f32 / w as f32 - 1.;
         let cy = (c.min_y + c.max_y) as f32 / h as f32 - 1.;
-        if c.area < 3 || c.height*3 > h*2 || c.width*5 > w*4
-            || cx*cx + cy*cy > 0.94 * 0.94
-            || c.min_x < 2 || c.min_y < 2 || c.max_x+2 >= w || c.max_y+2 >= h {
+        if c.area < 3
+            || c.height * 3 > h * 2
+            || c.width * 5 > w * 4
+            || cx * cx + cy * cy > 0.94 * 0.94
+            || c.min_x < 2
+            || c.min_y < 2
+            || c.max_x + 2 >= w
+            || c.max_y + 2 >= h
+        {
             continue;
         }
         left = left.min(c.min_x);
         top = top.min(c.min_y);
-        right = right.max(c.max_x+1);
-        bottom = bottom.max(c.max_y+1);
+        right = right.max(c.max_x + 1);
+        bottom = bottom.max(c.max_y + 1);
     }
-    if right <= left+3 || bottom <= top+3 || left > w*2/3 || right < w/3
-        || top > h*2/3 || bottom < h/3 {
+    if right <= left + 3
+        || bottom <= top + 3
+        || left > w * 2 / 3
+        || right < w / 3
+        || top > h * 2 / 3
+        || bottom < h / 3
+    {
         return None;
     }
     Some(crate::domain::Rect {
         x1: x as f32 + left.saturating_sub(4) as f32,
         y1: y as f32 + top.saturating_sub(4) as f32,
-        x2: x as f32 + (right+4).min(w) as f32,
-        y2: y as f32 + (bottom+4).min(h) as f32,
+        x2: x as f32 + (right + 4).min(w) as f32,
+        y2: y as f32 + (bottom + 4).min(h) as f32,
     })
 }
 
@@ -392,11 +414,21 @@ pub fn balloon_lettering(image: &RgbImage, region: crate::domain::Rect) -> Optio
 fn balloon_lettering_excludes_outline() {
     let mut img = RgbImage::from_pixel(100, 120, image::Rgb([255; 3]));
     for (x, y, p) in img.enumerate_pixels_mut() {
-        if x == 3 || x == 97 || y == 4 || y == 116 || (40..60).contains(&x) && (45..55).contains(&y) {
+        if x == 3 || x == 97 || y == 4 || y == 116 || (40..60).contains(&x) && (45..55).contains(&y)
+        {
             *p = image::Rgb([0; 3]);
         }
     }
-    let r = balloon_lettering(&img, crate::domain::Rect {x1:0., y1:0., x2:100., y2:120.}).unwrap();
+    let r = balloon_lettering(
+        &img,
+        crate::domain::Rect {
+            x1: 0.,
+            y1: 0.,
+            x2: 100.,
+            y2: 120.,
+        },
+    )
+    .unwrap();
     assert_eq!((r.x1, r.y1, r.x2, r.y2), (36., 41., 64., 59.));
     assert!(balloon_lettering(&img, r).is_none());
 }

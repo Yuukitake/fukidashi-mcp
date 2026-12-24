@@ -75,7 +75,9 @@ pub fn should_use_local_mt(settings: &Settings) -> bool {
         || model.starts_with("fukidashi-mt")
         || model.contains("plamo");
     let no_api_config = endpoint.is_empty()
-        || (settings.key.trim().is_empty() && !endpoint.contains("127.0.0.1") && !endpoint.contains("localhost"));
+        || (settings.key.trim().is_empty()
+            && !endpoint.contains("127.0.0.1")
+            && !endpoint.contains("localhost"));
     explicit_local || no_api_config
 }
 
@@ -92,7 +94,10 @@ fn infer_mt_kind(path: &Path) -> LocalMtKind {
     }
 }
 
-pub fn find_local_mt_model(models_dir: Option<&Path>, requested: &str) -> Option<(PathBuf, LocalMtKind)> {
+pub fn find_local_mt_model(
+    models_dir: Option<&Path>,
+    requested: &str,
+) -> Option<(PathBuf, LocalMtKind)> {
     if let Ok(explicit) = fukidashi_mcp::config::runtime_var("FUKIDASHI_MT_MODEL") {
         let p = PathBuf::from(explicit.trim());
         if p.is_file() {
@@ -346,21 +351,17 @@ fn translate_pfml3_batch(
             "temperature": 0.0,
             "stop": PFML_STOP_TOKENS,
         });
-        let (status, data) = runtime
-            .block_on(async {
-                let resp = client
-                    .post(&url)
-                    .json(&body)
-                    .send()
-                    .await
-                    .with_context(|| format!("POST {url}"))?;
-                let status = resp.status();
-                let data: serde_json::Value = resp
-                    .json()
-                    .await
-                    .context("parse local PFML3 JSON")?;
-                Ok::<_, anyhow::Error>((status, data))
-            })?;
+        let (status, data) = runtime.block_on(async {
+            let resp = client
+                .post(&url)
+                .json(&body)
+                .send()
+                .await
+                .with_context(|| format!("POST {url}"))?;
+            let status = resp.status();
+            let data: serde_json::Value = resp.json().await.context("parse local PFML3 JSON")?;
+            Ok::<_, anyhow::Error>((status, data))
+        })?;
         if !status.is_success() {
             bail!("local PFML3 server returned HTTP {status}");
         }
@@ -400,7 +401,9 @@ mod tests {
         assert!(prompt.contains("Second line"));
         assert!(prompt.contains("Third line"));
         assert!(prompt.contains("Was it you? I'm here!"));
-        assert!(prompt.ends_with("<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>vi<|plamo:msg|>"));
+        assert!(
+            prompt.ends_with("<|plamo:tag|>output<|plamo:key|>lang<|plamo:val|>vi<|plamo:msg|>")
+        );
     }
 
     #[test]

@@ -11,8 +11,8 @@
 pub mod canvas;
 pub mod gallery;
 pub mod inspector;
-pub mod render;
 pub mod region_tools;
+pub mod render;
 pub mod state;
 pub mod toolbar;
 
@@ -715,13 +715,22 @@ impl EditorApp {
         self.start_operation(EditorOperationKind::RefreshCachedPages);
     }
 
-    fn begin_region_inpaint(&mut self, page: usize, _issue: usize, bbox: fukidashi_mcp::domain::Rect) {
+    fn begin_region_inpaint(
+        &mut self,
+        page: usize,
+        _issue: usize,
+        bbox: fukidashi_mcp::domain::Rect,
+    ) {
         if self.operation.is_some() {
-            self.error_message = Some("Wait for the current editor operation before inpainting.".into());
+            self.error_message =
+                Some("Wait for the current editor operation before inpainting.".into());
             return;
         }
         self.record_history_before_mutation();
-        let added = self.state.as_mut().is_some_and(|state| state.add_clean_annotation(page, bbox));
+        let added = self
+            .state
+            .as_mut()
+            .is_some_and(|state| state.add_clean_annotation(page, bbox));
         if added {
             self.save_and_render();
         } else {
@@ -1366,7 +1375,8 @@ impl EditorApp {
                             self.set_active_tool(canvas::ActiveTool::AddText);
                         }
                         egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3
-                            if !text_focus && !operation_active && modifiers.is_none() => {
+                            if !text_focus && !operation_active && modifiers.is_none() =>
+                        {
                             self.cancel_drag();
                             self.canvas.current_variant = match key {
                                 egui::Key::Num1 => canvas::Variant::Source,
@@ -1377,7 +1387,8 @@ impl EditorApp {
                         egui::Key::OpenBracket | egui::Key::Minus
                             if tool_shortcuts_allowed(text_focus)
                                 && !operation_active
-                                && !modifiers.command && !modifiers.alt =>
+                                && !modifiers.command
+                                && !modifiers.alt =>
                         {
                             self.canvas.brush_radius =
                                 adjust_brush_radius(self.canvas.brush_radius, -4.0);
@@ -1385,7 +1396,8 @@ impl EditorApp {
                         egui::Key::CloseBracket | egui::Key::Plus | egui::Key::Equals
                             if tool_shortcuts_allowed(text_focus)
                                 && !operation_active
-                                && !modifiers.command && !modifiers.alt =>
+                                && !modifiers.command
+                                && !modifiers.alt =>
                         {
                             self.canvas.brush_radius =
                                 adjust_brush_radius(self.canvas.brush_radius, 4.0);
@@ -2492,8 +2504,10 @@ fn native_review_feedback(state: &serde_json::Value) -> Vec<serde_json::Value> {
                         .get("problem")
                         .and_then(serde_json::Value::as_bool)
                         .unwrap_or(false);
-                if !flagged && (bubble["retranslate_requested"] == true
-                    || bubble["note"].as_str().is_none_or(|s|s.trim().is_empty())) {
+                if !flagged
+                    && (bubble["retranslate_requested"] == true
+                        || bubble["note"].as_str().is_none_or(|s| s.trim().is_empty()))
+                {
                     continue;
                 }
                 let mut item = serde_json::json!({
@@ -2957,14 +2971,14 @@ mod tests {
 
     #[test]
     fn operator_comments_survive_retranslation_and_plain_notes() {
-        let input=serde_json::json!({"pages":[{"bubbles":[
+        let input = serde_json::json!({"pages":[{"bubbles":[
             {"id":"a","retranslate_requested":true,"note":"Use the polite form"},
             {"id":"b","note":"Keep this name"}
         ]}]});
-        let feedback=native_review_feedback(&input);
-        assert_eq!(feedback.len(),2);
-        assert_eq!(feedback[0]["note"],"Use the polite form");
-        assert_eq!(feedback[1]["note"],"Keep this name");
+        let feedback = native_review_feedback(&input);
+        assert_eq!(feedback.len(), 2);
+        assert_eq!(feedback[0]["note"], "Use the polite form");
+        assert_eq!(feedback[1]["note"], "Keep this name");
     }
 
     #[test]
@@ -3117,7 +3131,10 @@ mod tests {
         let persisted = read_review(&job_dir).unwrap();
         assert_eq!(persisted.action.as_deref(), Some("approve_export"));
         assert_eq!(persisted.status, "approved");
-        assert_eq!(fukidashi_mcp::editor::approved_export_format(&job_dir).as_deref(), Some("both"));
+        assert_eq!(
+            fukidashi_mcp::editor::approved_export_format(&job_dir).as_deref(),
+            Some("both")
+        );
     }
 
     #[test]

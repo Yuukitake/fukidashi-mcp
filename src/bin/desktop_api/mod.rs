@@ -83,10 +83,12 @@ pub fn translate(
     lines: &[String],
     context: &[(String, String)],
 ) -> Result<Vec<String>> {
-    Ok(translate_with_budgets(settings, lines, context, Vec::new(), None)?
-        .into_iter()
-        .map(|translation| translation.text)
-        .collect())
+    Ok(
+        translate_with_budgets(settings, lines, context, Vec::new(), None)?
+            .into_iter()
+            .map(|translation| translation.text)
+            .collect(),
+    )
 }
 
 pub fn translate_with_budgets(
@@ -129,7 +131,13 @@ fn run_async(
         .enable_all()
         .build()
         .map_err(|_| anyhow!("could not initialize translation runtime"))?;
-    runtime.block_on(translate_async(&settings, &lines, &context, &budgets, page_context.as_ref()))
+    runtime.block_on(translate_async(
+        &settings,
+        &lines,
+        &context,
+        &budgets,
+        page_context.as_ref(),
+    ))
 }
 
 fn select_translation_lore(
@@ -152,7 +160,10 @@ fn select_translation_lore(
     let fields = ["characters", "pronouns", "glossary"];
     let mut full = selected.clone();
     for key in fields {
-        if lore[key].as_array().is_some_and(|entries| !entries.is_empty()) {
+        if lore[key]
+            .as_array()
+            .is_some_and(|entries| !entries.is_empty())
+        {
             full.insert(key.to_owned(), lore[key].clone());
         }
     }
@@ -179,7 +190,12 @@ fn select_translation_lore(
         let mut entries = Vec::new();
         for entry in matched[key].as_array().into_iter().flatten() {
             let cost = entry.to_string().len() + 1;
-            let cost = cost + if entries.is_empty() { field_overhead } else { 0 };
+            let cost = cost
+                + if entries.is_empty() {
+                    field_overhead
+                } else {
+                    0
+                };
             if let Some(rest) = remaining.checked_sub(cost) {
                 remaining = rest;
                 entries.push(entry.clone());
@@ -223,9 +239,15 @@ async fn translate_async(
         .map_err(|_| anyhow!("could not initialize translation HTTP client"))?;
 
     let lore = page_context.and_then(|page| select_translation_lore(&page.book, lines, context));
-    let requirements = lore.as_ref()
+    let requirements = lore
+        .as_ref()
         .filter(|_| crate::desktop_auto::is_vietnamese_target(&settings.target))
-        .map(|lore| lines.iter().map(|line| lore_checks::for_line(lore, line)).collect::<Vec<_>>())
+        .map(|lore| {
+            lines
+                .iter()
+                .map(|line| lore_checks::for_line(lore, line))
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     let mut lore_prompt = String::new();
     if lore.is_some() || page_context.is_some_and(PageContext::has_scene) {
@@ -396,18 +418,29 @@ async fn translate_async(
             }
             bail!("translation output contains mixed Cyrillic and Latin text");
         }
-        let failed = requirements.iter().enumerate()
+        let failed = requirements
+            .iter()
+            .enumerate()
             .filter_map(|(index, rules)| {
-                rules.iter().any(|rule| !rule.satisfied(&translations[index])).then_some(index)
+                rules
+                    .iter()
+                    .any(|rule| !rule.satisfied(&translations[index]))
+                    .then_some(index)
             })
             .collect::<Vec<_>>();
         if !failed.is_empty() && attempt + 1 < max_attempts {
             let mut repair = request.clone();
             for &index in &failed {
-                user_payload["lines"][index]["required_lore"] =
-                    json!(requirements[index].iter().map(|rule| rule.hint()).collect::<Vec<_>>());
+                user_payload["lines"][index]["required_lore"] = json!(
+                    requirements[index]
+                        .iter()
+                        .map(|rule| rule.hint())
+                        .collect::<Vec<_>>()
+                );
             }
-            let system = repair["messages"][0]["content"].as_str().unwrap_or(&system_prompt);
+            let system = repair["messages"][0]["content"]
+                .as_str()
+                .unwrap_or(&system_prompt);
             repair["messages"][0]["content"] = json!(format!("{system}\n\n{LORE_REPAIR_PROMPT}"));
             repair["messages"][1]["content"] = json!(user_payload.to_string());
             // A semantic retry is best effort. Preserve the valid first reply
@@ -417,7 +450,8 @@ async fn translate_async(
                 let body = read_limited(response).await.ok()?;
                 let envelope: Value = serde_json::from_slice(&body).ok()?;
                 parse_translations(completion_text(&envelope)?, lines).ok()
-            }.await;
+            }
+            .await;
             if let Some(repaired) = repaired {
                 for index in failed {
                     let source = &lines[index];
@@ -425,27 +459,45 @@ async fn translate_async(
                     if requirements[index].iter().all(|rule| rule.satisfied(&text))
                         && !needs_cyrillic_correction(&settings.target, std::slice::from_ref(&text))
                         && !crate::desktop_auto::numeric_mismatch(source, &text)
-                        && (!using_context || !copies_unrelated_context(
-                            std::slice::from_ref(source), std::slice::from_ref(&text), context,
-                        ))
+                        && (!using_context
+                            || !copies_unrelated_context(
+                                std::slice::from_ref(source),
+                                std::slice::from_ref(&text),
+                                context,
+                            ))
                     {
                         translations[index] = text;
                     }
                 }
             }
         }
-        return Ok(translations.into_iter().enumerate().map(|(index, text)| {
-            let review_notes = requirements.get(index).into_iter().flatten()
-                .filter(|rule| !rule.satisfied(&text)).map(|rule| rule.review_note()).collect();
-            Translation { text, review_notes }
-        }).collect());
+        return Ok(translations
+            .into_iter()
+            .enumerate()
+            .map(|(index, text)| {
+                let review_notes = requirements
+                    .get(index)
+                    .into_iter()
+                    .flatten()
+                    .filter(|rule| !rule.satisfied(&text))
+                    .map(|rule| rule.review_note())
+                    .collect();
+                Translation { text, review_notes }
+            })
+            .collect());
     }
 
     bail!("translation request failed after retries")
 }
 
 fn completion_text(envelope: &Value) -> Option<&str> {
-    envelope.get("choices")?.as_array()?.first()?.get("message")?.get("content")?.as_str()
+    envelope
+        .get("choices")?
+        .as_array()?
+        .first()?
+        .get("message")?
+        .get("content")?
+        .as_str()
 }
 
 fn translation_response_format(lines: &[String]) -> Value {
@@ -497,7 +549,10 @@ fn japanese_register_notes(lines: &[String], target: &str) -> String {
             );
         }
     }
-    if lines.iter().any(|line| japanese_laughter_stem(line).is_some()) {
+    if lines
+        .iter()
+        .any(|line| japanese_laughter_stem(line).is_some())
+    {
         notes.push_str(
             "\n- A trailing w, W or ｗ after Japanese dialogue is written laughter. Render the laugh naturally.",
         );
@@ -510,9 +565,10 @@ fn japanese_register_notes(lines: &[String], target: &str) -> String {
             "\n- When used as a character name, 島風 is Shimakaze and ぜかまし is the nickname Zekamashi.",
         );
     }
-    if lines.iter().any(|line| {
-        line.contains("ちくび") || line.contains("乳首") || line.contains("チクビ")
-    }) {
+    if lines
+        .iter()
+        .any(|line| line.contains("ちくび") || line.contains("乳首") || line.contains("チクビ"))
+    {
         notes.push_str(concat!(
             "\n- ちくび means nipple. In erotic dialogue イク can mean climax.",
             " Keep short exclamations and fragments short, and leave the owner or actor",
@@ -596,8 +652,10 @@ fn polish_manga_dialogue(target: &str, source: &str, text: &str) -> String {
             .collect();
         return format!("{noun}{pause}{punctuation}");
     }
-    if matches!(stem, "ちくびイクっ" | "ちくびイク" | "乳首イクっ" | "乳首イク")
-        && !source.contains(['?', '？'])
+    if matches!(
+        stem,
+        "ちくびイクっ" | "ちくびイク" | "乳首イクっ" | "乳首イク"
+    ) && !source.contains(['?', '？'])
     {
         let heart = if source.contains('♡') {
             "♡"
@@ -771,7 +829,16 @@ pub(crate) fn normalize_manga_all_caps(text: &str) -> String {
             && !prev_alpha
             && matches!(
                 next,
-                None | Some(' ') | Some('\'') | Some('’') | Some('.') | Some(',') | Some('!') | Some('?') | Some('…') | Some('-') | Some('—')
+                None | Some(' ')
+                    | Some('\'')
+                    | Some('’')
+                    | Some('.')
+                    | Some(',')
+                    | Some('!')
+                    | Some('?')
+                    | Some('…')
+                    | Some('-')
+                    | Some('—')
             )
             && !(matches!(next, Some('\'') | Some('’'))
                 && chars
@@ -990,16 +1057,20 @@ mod tests {
         let app = Router::new().route(
             "/v1/chat/completions",
             post(|Json(request): Json<Value>| async move {
-                let input: Value = serde_json::from_str(
-                    request["messages"][1]["content"].as_str().unwrap(),
-                ).unwrap();
+                let input: Value =
+                    serde_json::from_str(request["messages"][1]["content"].as_str().unwrap())
+                        .unwrap();
                 let texts = if let Some(rules) = input["lines"][0]["required_lore"].as_array() {
                     assert_eq!(rules.len(), 2);
                     assert!(input["lines"][1].get("required_lore").is_none());
                     assert_eq!(input["lines"][2]["required_lore"][0]["source"], "Fuyu");
                     ["Đưa chiếc đai cho Kenta.", "Tạm biệt.", "Cậu ấy đâu rồi?"]
                 } else {
-                    ["Đưa thứ đó cho cậu ấy.", "Chào buổi sáng.", "Cậu ấy đâu rồi?"]
+                    [
+                        "Đưa thứ đó cho cậu ấy.",
+                        "Chào buổi sáng.",
+                        "Cậu ấy đâu rồi?",
+                    ]
                 };
                 let content = json!({"translations":texts.into_iter().enumerate()
                     .map(|(index, text)| json!({"index":index,"text":text})).collect::<Vec<_>>()});
@@ -1014,15 +1085,26 @@ mod tests {
         let page = super::PageContext::from_lore(&lore, 1, std::iter::empty());
         let outputs = super::translate_async(
             &settings,
-            &["Give Kenta the strap.".into(), "Good morning.".into(), "Where is Fuyu?".into()],
-            &[], &[], Some(&page),
-        ).await.unwrap();
+            &[
+                "Give Kenta the strap.".into(),
+                "Good morning.".into(),
+                "Where is Fuyu?".into(),
+            ],
+            &[],
+            &[],
+            Some(&page),
+        )
+        .await
+        .unwrap();
         server.abort();
         assert_eq!(outputs[0].text, "Đưa chiếc đai cho Kenta.");
         assert!(outputs[0].review_notes.is_empty());
         assert_eq!(outputs[1].text, "Chào buổi sáng.");
         assert_eq!(outputs[2].text, "Cậu ấy đâu rồi?");
-        assert_eq!(outputs[2].review_notes, ["Check character name Fuyu (Fuyu)"]);
+        assert_eq!(
+            outputs[2].review_notes,
+            ["Check character name Fuyu (Fuyu)"]
+        );
     }
 
     #[tokio::test]
@@ -1073,7 +1155,8 @@ mod tests {
         });
         let page = super::PageContext::from_lore(&lore, 1, [("Hello", true)]);
         let history = [("Wait here.".into(), "Đợi ở đây.".into())];
-        let result = super::translate_async(&settings, &["Hello".into()], &history, &[], Some(&page)).await;
+        let result =
+            super::translate_async(&settings, &["Hello".into()], &history, &[], Some(&page)).await;
         server.abort();
         assert_eq!(result.unwrap()[0].text, "Chào");
     }
@@ -1121,7 +1204,14 @@ mod tests {
             "２番口はどこ？".into(),
             "Cậu biết cửa số 2 ở đâu không?".into(),
         )];
-        let result = super::translate_async(&settings, &["おはよう、ＭＩＫＡ！".into()], &context, &[], None).await;
+        let result = super::translate_async(
+            &settings,
+            &["おはよう、ＭＩＫＡ！".into()],
+            &context,
+            &[],
+            None,
+        )
+        .await;
         server.abort();
         assert_eq!(result.unwrap()[0].text, "Chào buổi sáng, Mika!");
     }
@@ -1261,11 +1351,21 @@ mod tests {
         assert_eq!(polish("vi", "エッロＷ", "Ero W"), "Dâm ghê, haha!");
         assert_eq!(polish("vi", "エッロw", "Dâm ghê! W"), "Dâm ghê, haha!");
         assert_eq!(polish("vi", "エッロw", "Dâm ghê!"), "Dâm ghê, haha!");
-        assert_eq!(polish("vi", "なんでなんてなんで", "Sao lại là sao lại"), "Sao, sao, sao?");
+        assert_eq!(
+            polish("vi", "なんでなんてなんで", "Sao lại là sao lại"),
+            "Sao, sao, sao?"
+        );
         let repeated = "Sao vậy, sao vậy, sao vậy?";
         assert_eq!(polish("vi", "なんでなんでなんで", repeated), repeated);
-        assert_eq!(polish("vi", "なんで来たの？", "Sao cậu tới đây?"), "Sao cậu tới đây?");
-        let text = polish("vi", "ちくびイクっ♡", "Đầu ti anh làm em lên cực điểm luôn nhé!");
+        assert_eq!(
+            polish("vi", "なんで来たの？", "Sao cậu tới đây?"),
+            "Sao cậu tới đây?"
+        );
+        let text = polish(
+            "vi",
+            "ちくびイクっ♡",
+            "Đầu ti anh làm em lên cực điểm luôn nhé!",
+        );
         assert_eq!(text, "Đầu ti… sắp lên đỉnh!♡");
         assert_eq!(polish("vi", "ちくびぃっ!?", "Núm vú ơi!?"), "Đầu ti…!?");
         assert_eq!(polish("vi", "ちくびっ♡", "Đầu ti em ơi♡"), "Đầu ti…♡");
@@ -1350,7 +1450,10 @@ mod tests {
         assert!(!super::copies_unrelated_context(
             &["2番口はどこ？".into()],
             &["Cậu biết cửa số 2 ở đâu không?".into()],
-            &[("２番口はどこ？".into(), "Cậu biết cửa số 2 ở đâu không?".into())]
+            &[(
+                "２番口はどこ？".into(),
+                "Cậu biết cửa số 2 ở đâu không?".into()
+            )]
         ));
         assert_eq!(
             normalize_translation_text("Vietnamese", "※Á─━―—–−～～ Chuột！？　X、Y。"),

@@ -463,7 +463,11 @@ impl EditorApp {
 
         // Choose the image from the explicit variant picker (default: cleaned).
         let peek = !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_down(egui::Key::Space));
-        let displayed = if peek { Variant::Source } else { self.canvas.current_variant };
+        let displayed = if peek {
+            Variant::Source
+        } else {
+            self.canvas.current_variant
+        };
         let image_path = match displayed {
             Variant::Source => Some(page.source_image_path.clone()),
             Variant::Cleaned => Some(page.cleaned_image_path.clone()),

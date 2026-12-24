@@ -81,8 +81,12 @@ pub fn export_project_to(
 /// For both formats the chosen CBZ path also supplies the PDF stem.
 pub fn export_named(project_dir: &Path, format: &str, file: &Path) -> Result<serde_json::Value> {
     let ext = if format == "both" { "cbz" } else { format };
-    if !matches!(ext, "cbz" | "pdf" | "zip") || !file.is_absolute()
-        || !file.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case(ext))
+    if !matches!(ext, "cbz" | "pdf" | "zip")
+        || !file.is_absolute()
+        || !file
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case(ext))
     {
         bail!("invalid destination for {format}");
     }
@@ -115,7 +119,12 @@ fn export_impl(
         bail!("project contains no pages");
     }
     let book = matches!(format, "cbz" | "pdf" | "both");
-    let pages = resolve_pages(&root, project.pages.clone(), max_input_bytes, book || named.is_some())?;
+    let pages = resolve_pages(
+        &root,
+        project.pages.clone(),
+        max_input_bytes,
+        book || named.is_some(),
+    )?;
     let output_dir = configured_output_dir
         .map(Path::to_path_buf)
         .unwrap_or_else(|| root.join("fukidashi-output"));
@@ -155,20 +164,28 @@ fn export_impl(
         for (i, (tmp, path)) in staged.into_iter().zip(&paths).enumerate() {
             if let Err(e) = tmp.persist_noclobber(path) {
                 if i == 1 {
-                    fs::remove_file(&paths[0]).with_context(|| format!(
-                        "could not save PDF ({e}) or roll back {}", paths[0].display()))?;
+                    fs::remove_file(&paths[0]).with_context(|| {
+                        format!(
+                            "could not save PDF ({e}) or roll back {}",
+                            paths[0].display()
+                        )
+                    })?;
                 }
                 bail!("could not save {}: {e}", path.display());
             }
         }
-        return Ok(serde_json::json!({"format":format, "pages":pages.len(), "bytes":total,
-            "output_path":paths[0], "output_paths":paths}));
+        return Ok(
+            serde_json::json!({"format":format, "pages":pages.len(), "bytes":total,
+            "output_path":paths[0], "output_paths":paths}),
+        );
     }
     let (extension, epub_layout) = match format {
         "zip" => ("zip", false),
         "epub" => ("epub", true),
         "html_monolith" => ("html", false),
-        other => bail!("unsupported export format {other:?}; expected cbz, pdf, both, zip, epub, or html_monolith"),
+        other => bail!(
+            "unsupported export format {other:?}; expected cbz, pdf, both, zip, epub, or html_monolith"
+        ),
     };
     if format == "html_monolith" {
         let data = make_html(&project, &pages)?;
@@ -229,7 +246,12 @@ fn max_input_bytes(root: &Path) -> u64 {
     }
 }
 
-fn resolve_pages(root: &Path, pages: Vec<Page>, max_input_bytes: u64, prefer_rendered: bool) -> Result<Vec<ResolvedPage>> {
+fn resolve_pages(
+    root: &Path,
+    pages: Vec<Page>,
+    max_input_bytes: u64,
+    prefer_rendered: bool,
+) -> Result<Vec<ResolvedPage>> {
     let mut total = 0u64;
     pages
         .into_iter()
@@ -622,14 +644,20 @@ mod tests {
     fn named_books_prefer_renders_and_preserve_existing_files() {
         let dir = tempdir().unwrap();
         let root = three_page_project(&dir);
-        let mut project: Project = serde_json::from_slice(&fs::read(root.join("project.json")).unwrap()).unwrap();
-        for (i,page) in project.pages.iter_mut().enumerate() {
+        let mut project: Project =
+            serde_json::from_slice(&fs::read(root.join("project.json")).unwrap()).unwrap();
+        for (i, page) in project.pages.iter_mut().enumerate() {
             let name = format!("render-{}.png", 3 - i);
             image::RgbaImage::from_pixel(4, 8, image::Rgba([i as u8, 0, 0, 255]))
-                .save(root.join(&name)).unwrap();
+                .save(root.join(&name))
+                .unwrap();
             page.rendered_image_path = Some(name);
         }
-        fs::write(root.join("project.json"), serde_json::to_vec(&project).unwrap()).unwrap();
+        fs::write(
+            root.join("project.json"),
+            serde_json::to_vec(&project).unwrap(),
+        )
+        .unwrap();
         let cbz = root.join("chapter.02.cbz");
         let pdf = cbz.with_extension("pdf");
         let report = export_named(&root, "both", &cbz).unwrap();
@@ -641,7 +669,10 @@ mod tests {
             let mut page = zip.by_index(i).unwrap();
             let mut bytes = Vec::new();
             std::io::Read::read_to_end(&mut page, &mut bytes).unwrap();
-            assert_eq!(bytes, fs::read(root.join(format!("render-{}.png", 3-i))).unwrap());
+            assert_eq!(
+                bytes,
+                fs::read(root.join(format!("render-{}.png", 3 - i))).unwrap()
+            );
         }
         drop(zip);
         fs::remove_file(&cbz).unwrap();

@@ -148,7 +148,9 @@ pub fn approved_export_format(root: &Path) -> Option<String> {
     }
     let revision = review["revision"].as_u64()?;
     let audit = review["audit"].as_array()?;
-    let approval = audit.iter().rposition(|entry| entry["event"] == "approve_export")?;
+    let approval = audit
+        .iter()
+        .rposition(|entry| entry["event"] == "approve_export")?;
     if audit[approval]["revision"].as_u64()? != revision {
         return None;
     }
@@ -156,8 +158,11 @@ pub fn approved_export_format(root: &Path) -> Option<String> {
         if entry["event"] == "approve_export" {
             break;
         }
-        if entry["event"] == "export_format_selected" && entry["revision"].as_u64() == Some(revision) {
-            return entry["format"].as_str()
+        if entry["event"] == "export_format_selected"
+            && entry["revision"].as_u64() == Some(revision)
+        {
+            return entry["format"]
+                .as_str()
                 .filter(|format| matches!(*format, "cbz" | "pdf" | "both" | "zip"))
                 .map(str::to_owned);
         }
@@ -636,7 +641,9 @@ fn verify_native_editor_startup(child: &mut Child) -> Result<()> {
         if let Some(status) = child.try_wait().context("check native editor startup")? {
             bail!("native editor exited during startup ({status})");
         }
-        if Instant::now() >= deadline { return Ok(()); }
+        if Instant::now() >= deadline {
+            return Ok(());
+        }
         thread::sleep(Duration::from_millis(25));
     }
 }
@@ -770,8 +777,11 @@ fn serve_editor_impl(
         .map(|_| PathBuf::from("fukidashi-editor-test-launcher"))
         .or_else(find_editor_binary);
     #[cfg(target_os = "linux")]
-    if test_launcher.is_none() && !["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
-        .iter().any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty())) {
+    if test_launcher.is_none()
+        && !["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+    {
         editor_bin = None;
     }
     let native_requested = editor_bin.is_some();
@@ -990,7 +1000,9 @@ fn serve_editor_impl(
                     let _ = child.wait();
                     return Err(error);
                 }
-                if test_launcher.is_none() && let Err(error) = verify_native_editor_startup(&mut child) {
+                if test_launcher.is_none()
+                    && let Err(error) = verify_native_editor_startup(&mut child)
+                {
                     let _ = child.kill();
                     let _ = child.wait();
                     remove_editor_lease_if_owner(&lease_path, child.id());
@@ -2996,9 +3008,20 @@ pub(crate) fn page_render_signature(page: &Value) -> Value {
         "removed_bubbles": removed_bubbles,
         "correction_strokes": correction_strokes,
     });
-    let regions: Vec<_> = page["qa_annotations"].as_array().into_iter().flatten()
+    let regions: Vec<_> = page["qa_annotations"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter(|a| a["restore_source"] == true || a["clean"] == true)
-        .map(|a| json!([a["x"], a["y"], a["width"], a["height"], a["restore_source"] == true]))
+        .map(|a| {
+            json!([
+                a["x"],
+                a["y"],
+                a["width"],
+                a["height"],
+                a["restore_source"] == true
+            ])
+        })
         .collect();
     if !regions.is_empty() {
         signature["correction_regions"] = Value::Array(regions);
@@ -4282,35 +4305,44 @@ fn render_page_locked(
             .filter_map(Value::as_str)
             .map(str::to_owned),
     );
-    let mut manual_regions = manual_source_repair_regions(bubbles, &removed_ids, &replaced_handoff_ids);
+    let mut manual_regions =
+        manual_source_repair_regions(bubbles, &removed_ids, &replaced_handoff_ids);
     let annotations = page.and_then(|p| p["qa_annotations"].as_array());
-    let mut repair_boxes: Vec<Rect> = bubbles.iter()
+    let mut repair_boxes: Vec<Rect> = bubbles
+        .iter()
         .filter_map(|b| serde_json::from_value(b.get("source_repair_bbox")?.clone()).ok())
         .collect();
     // Old tombstones always restored source art. New ones can explicitly
     // keep the cleaned background instead. Restoration is a reversible layer.
-    let mut restorations: Vec<_> = removed_bubbles.iter()
+    let mut restorations: Vec<_> = removed_bubbles
+        .iter()
         .filter(|r| r["restore_source"] != false && r.is_object())
-        .cloned().collect();
+        .cloned()
+        .collect();
     let is_correction = |n: &Value| n["clean"] == true || n["restore_source"] == true;
     if let Some(notes) = annotations.filter(|a| a.iter().any(is_correction)) {
         let (width, height) = crate::domain::image_dimensions_guessed(&source_image)?;
         for note in notes.iter().filter(|n| is_correction(n)) {
             let number = |key: &str| note[key].as_f64().map(|v| v as f32);
             let (Some(x), Some(y), Some(w), Some(h)) =
-                (number("x"), number("y"), number("width"), number("height")) else {
+                (number("x"), number("y"), number("width"), number("height"))
+            else {
                 bail!("Missing coordinates in clean annotation");
             };
             let rect = Rect {
-                x1: x * width as f32, y1: y * height as f32,
-                x2: (x+w) * width as f32, y2: (y+h) * height as f32,
-            }.clip(width as f32,height as f32).ok_or_else(|| anyhow!("Invalid clean annotation"))?;
+                x1: x * width as f32,
+                y1: y * height as f32,
+                x2: (x + w) * width as f32,
+                y2: (y + h) * height as f32,
+            }
+            .clip(width as f32, height as f32)
+            .ok_or_else(|| anyhow!("Invalid clean annotation"))?;
             if note["restore_source"] == true {
                 restorations.push(json!({"bbox": rect}));
                 continue;
             }
             repair_boxes.push(rect);
-            if !manual_regions.iter().any(|r| rects_match(*r,rect)) {
+            if !manual_regions.iter().any(|r| rects_match(*r, rect)) {
                 manual_regions.push(rect);
             }
         }
@@ -5322,12 +5354,16 @@ mod tests {
     #[test]
     fn repairs_use_original_lettering_position_after_moving_text() {
         let regions = manual_source_repair_regions(
-            &[json!({"id":"old","manual":true,"translation":"Hả?","source_text":"HUH?",
+            &[
+                json!({"id":"old","manual":true,"translation":"Hả?","source_text":"HUH?",
                 "bbox":{"x1":80,"x2":99,"y1":1,"y2":25},
-                "source_repair_bbox":{"x1":2,"x2":21,"y1":1,"y2":25}})],
-            &Default::default(), &Default::default());
-        assert_eq!(regions.len(),1);
-        assert_eq!(regions[0].x1,2.0);
+                "source_repair_bbox":{"x1":2,"x2":21,"y1":1,"y2":25}}),
+            ],
+            &Default::default(),
+            &Default::default(),
+        );
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0].x1, 2.0);
     }
 
     #[test]
@@ -6334,7 +6370,8 @@ mod tests {
 
     #[test]
     fn restoration_flags_invalidate_only_visual_changes() {
-        let mut page = json!({"removed_bubbles":[{"id":"sfx","bbox":{"x1":1,"y1":2,"x2":5,"y2":6}}]});
+        let mut page =
+            json!({"removed_bubbles":[{"id":"sfx","bbox":{"x1":1,"y1":2,"x2":5,"y2":6}}]});
         let old = page_render_signature(&page);
         page["removed_bubbles"][0]["restore_source"] = json!(true);
         assert_eq!(old, page_render_signature(&page));

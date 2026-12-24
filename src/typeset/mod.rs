@@ -701,7 +701,11 @@ fn polygon_balloon_mask(
     if inside_count < 24 {
         return None;
     }
-    let erosion_radius = if (bounds.x2 - bounds.x1) < 120.0 { 4 } else { 2 };
+    let erosion_radius = if (bounds.x2 - bounds.x1) < 120.0 {
+        4
+    } else {
+        2
+    };
     LayoutMask::from_binary_with_erosion(
         origin_x as i32,
         origin_y as i32,

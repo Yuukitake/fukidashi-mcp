@@ -24,8 +24,8 @@ use crate::{
     error::FukidashiError,
     ingress::{PullChapterRequest, SearchMangaRequest},
     workflow::{
-        PendingPage, ScopeSpec, Workflow, emit_page_progress, format_page_progress,
-        matched_lore, page_progress_json,
+        PendingPage, ScopeSpec, Workflow, emit_page_progress, format_page_progress, matched_lore,
+        page_progress_json,
     },
 };
 
@@ -1716,36 +1716,57 @@ fn strict_response_items(items: &[SavedTranslationItem]) -> Vec<serde_json::Valu
 }
 
 fn previous_dialogue(analysis: &serde_json::Value) -> Vec<serde_json::Value> {
-    let mut lines = analysis["translation_handoff"]["items"].as_array().into_iter().flatten().rev()
+    let mut lines = analysis["translation_handoff"]["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
         .filter(|v| v["keep_source"] != true)
         .filter_map(|v| {
             let translation = v["translation"].as_str()?.trim();
-            if translation.is_empty() { return None; }
+            if translation.is_empty() {
+                return None;
+            }
             let source = v["source_text"].as_str().unwrap_or_default();
             Some(serde_json::json!({
                 "source":source.chars().take(400).collect::<String>(),
                 "translation":translation.chars().take(400).collect::<String>()
             }))
-        }).take(6).collect::<Vec<_>>();
+        })
+        .take(6)
+        .collect::<Vec<_>>();
     lines.reverse();
     lines
 }
 
 #[test]
 fn page_guidance_keeps_recent_dialogue_and_relevant_terms() {
-    let entries=(0..8).map(|n|serde_json::json!({"translation":n.to_string(),"keep_source":n==5})).collect::<Vec<_>>();
-    let lines=previous_dialogue(&serde_json::json!({"translation_handoff":{"items":entries}}));
-    assert_eq!(lines.len(),6);
-    assert_eq!(lines[0]["translation"],"1");
-    assert_eq!(lines[5]["translation"],"7");
-    let matched=matched_lore(&serde_json::json!({
-        "characters":[{"id":"alice","names":["Alice"]}],
-        "pronouns":[{"speaker":"alice","addressee":"bob","pair":"I/you"}],
-        "glossary":[{"source":"tea"},{"source":"he"}]
-    }),"ALICE brings the tea.");
-    assert_eq!(matched["pronouns"].as_array().unwrap().len(),1);
-    assert_eq!(matched["glossary"].as_array().unwrap().len(),1);
-    assert_eq!(crate::domain::character_budget(Rect{x1:0.,y1:0.,x2:150.,y2:135.}),Some(40));
+    let entries = (0..8)
+        .map(|n| serde_json::json!({"translation":n.to_string(),"keep_source":n==5}))
+        .collect::<Vec<_>>();
+    let lines = previous_dialogue(&serde_json::json!({"translation_handoff":{"items":entries}}));
+    assert_eq!(lines.len(), 6);
+    assert_eq!(lines[0]["translation"], "1");
+    assert_eq!(lines[5]["translation"], "7");
+    let matched = matched_lore(
+        &serde_json::json!({
+            "characters":[{"id":"alice","names":["Alice"]}],
+            "pronouns":[{"speaker":"alice","addressee":"bob","pair":"I/you"}],
+            "glossary":[{"source":"tea"},{"source":"he"}]
+        }),
+        "ALICE brings the tea.",
+    );
+    assert_eq!(matched["pronouns"].as_array().unwrap().len(), 1);
+    assert_eq!(matched["glossary"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        crate::domain::character_budget(Rect {
+            x1: 0.,
+            y1: 0.,
+            x2: 150.,
+            y2: 135.
+        }),
+        Some(40)
+    );
 }
 
 fn japanese_prose_char_count(text: &str) -> usize {
@@ -2410,9 +2431,11 @@ fn translation_is_unchanged(
     target.is_some_and(|language| {
         let language = language.trim().to_ascii_lowercase();
         !language.is_empty()
-            && !matches!(language.split(['-', '_', ' ']).next(), Some("en" | "english" | "auto"))
-    })
-        && is_english_prose(&item.source_language, &item.source_text)
+            && !matches!(
+                language.split(['-', '_', ' ']).next(),
+                Some("en" | "english" | "auto")
+            )
+    }) && is_english_prose(&item.source_language, &item.source_text)
         && normalized_source_text(&item.source_text) == normalized_source_text(translation)
 }
 
@@ -2670,14 +2693,25 @@ impl FukidashiServer {
                 "required_ids": ids,
             },
         });
-        let text = items.iter().map(|i|i.source_text.as_str()).collect::<Vec<_>>().join("\n");
+        let text = items
+            .iter()
+            .map(|i| i.source_text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
         value["matched_lore"] = matched_lore(&value["lore"], &text);
         let context = if pending.page_number > 1 {
-            let path = pending.job_dir.join("pages")
-                .join(format!("{:04}",pending.page_number-1)).join("analysis.json");
-            read_saved_analysis(&self.workflow,&path).ok()
-                .map(|page| previous_dialogue(&page)).unwrap_or_default()
-        } else { Vec::new() };
+            let path = pending
+                .job_dir
+                .join("pages")
+                .join(format!("{:04}", pending.page_number - 1))
+                .join("analysis.json");
+            read_saved_analysis(&self.workflow, &path)
+                .ok()
+                .map(|page| previous_dialogue(&page))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         value["previous_dialogue"] = serde_json::Value::Array(context);
         if !auto_preserved_items.is_empty() {
             value["warnings"] = serde_json::json!([{
@@ -5686,7 +5720,10 @@ impl FukidashiServer {
     where
         F: FnOnce(&str) -> Result<(), FukidashiError>,
     {
-        if !matches!(req.format.as_str(), "zip" | "epub" | "html_monolith" | "cbz" | "pdf" | "both") {
+        if !matches!(
+            req.format.as_str(),
+            "zip" | "epub" | "html_monolith" | "cbz" | "pdf" | "both"
+        ) {
             return json_result(
                 &serde_json::json!({
                     "protocol": "review-v1",
@@ -6672,11 +6709,12 @@ impl FukidashiServer {
             if req.translation.len() > 4096 {
                 anyhow::bail!("translation is too long (maximum 4096 UTF-8 bytes)");
             }
-            if req
-                .format
-                .as_deref()
-                .is_some_and(|format| !matches!(format, "zip" | "epub" | "html_monolith" | "cbz" | "pdf" | "both"))
-            {
+            if req.format.as_deref().is_some_and(|format| {
+                !matches!(
+                    format,
+                    "zip" | "epub" | "html_monolith" | "cbz" | "pdf" | "both"
+                )
+            }) {
                 anyhow::bail!("format must be zip, epub, html_monolith, cbz, pdf, or both");
             }
             let job = self.workflow.resolve_managed_job_id(&req.job_id)?;
@@ -7346,7 +7384,10 @@ impl FukidashiServer {
                 true,
             );
         }
-        if !matches!(req.format.as_str(), "zip" | "epub" | "html_monolith" | "cbz" | "pdf" | "both") {
+        if !matches!(
+            req.format.as_str(),
+            "zip" | "epub" | "html_monolith" | "cbz" | "pdf" | "both"
+        ) {
             return json_result(
                 &serde_json::json!({"error":"format must be zip, epub, html_monolith, cbz, pdf, or both"}),
                 true,
@@ -7472,15 +7513,39 @@ mod tests {
     #[test]
     fn unchanged_english_prose_is_rejected_for_other_languages() {
         let item = SavedTranslationItem {
-            id: "1".into(), kind: "dialogue".into(), preserve_by_default: false,
-            source_text: "Please come back tomorrow.".into(), source_language: "en".into(),
-            confidence: 0.9, bbox: None, correction_applied: false, status: "ready".into(),
-            translation: None, keep_source: false, needs_review: false,
+            id: "1".into(),
+            kind: "dialogue".into(),
+            preserve_by_default: false,
+            source_text: "Please come back tomorrow.".into(),
+            source_language: "en".into(),
+            confidence: 0.9,
+            bbox: None,
+            correction_applied: false,
+            status: "ready".into(),
+            translation: None,
+            keep_source: false,
+            needs_review: false,
         };
-        assert!(translation_is_unchanged(&item, &item.source_text, Some("fr")));
-        assert!(translation_is_unchanged(&item, &item.source_text, Some("Vietnamese")));
-        assert!(!translation_is_unchanged(&item, &item.source_text, Some("en-US")));
-        assert!(!translation_is_unchanged(&item, "Revenez demain.", Some("fr")));
+        assert!(translation_is_unchanged(
+            &item,
+            &item.source_text,
+            Some("fr")
+        ));
+        assert!(translation_is_unchanged(
+            &item,
+            &item.source_text,
+            Some("Vietnamese")
+        ));
+        assert!(!translation_is_unchanged(
+            &item,
+            &item.source_text,
+            Some("en-US")
+        ));
+        assert!(!translation_is_unchanged(
+            &item,
+            "Revenez demain.",
+            Some("fr")
+        ));
     }
 
     #[test]

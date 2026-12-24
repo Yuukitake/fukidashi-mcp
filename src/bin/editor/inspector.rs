@@ -108,27 +108,67 @@ impl EditorApp {
                         }
                         ui.collapsing("Chapter comments and flags", |ui| {
                             let mut jump = None;
-                            egui::ScrollArea::vertical().max_height(185.).show(ui, |ui| {
-                                if let Some(state) = self.state.as_ref() {
-                                    for (pi,page) in state.value["pages"].as_array().into_iter().flatten().enumerate() {
-                                        for key in ["issues","bubbles"] {
-                                            for (i,item) in page[key].as_array().into_iter().flatten().enumerate() {
-                                                let note=item["note"].as_str().unwrap_or("").trim();
-                                                if key=="bubbles" && note.is_empty() && !["retranslate_requested","flagged","problem","needs_review"]
-                                                    .iter().any(|k|item[*k]==true) {continue;}
-                                                let label=if note.is_empty() {item["issue_type"].as_str().unwrap_or("Review bubble")} else {note};
-                                                if ui.link(format!("Page {} · {}",pi+1,label.chars().take(80).collect::<String>())).clicked() {
-                                                    jump=Some((pi,key=="issues",i));
+                            egui::ScrollArea::vertical()
+                                .max_height(185.)
+                                .show(ui, |ui| {
+                                    if let Some(state) = self.state.as_ref() {
+                                        for (pi, page) in state.value["pages"]
+                                            .as_array()
+                                            .into_iter()
+                                            .flatten()
+                                            .enumerate()
+                                        {
+                                            for key in ["issues", "bubbles"] {
+                                                for (i, item) in page[key]
+                                                    .as_array()
+                                                    .into_iter()
+                                                    .flatten()
+                                                    .enumerate()
+                                                {
+                                                    let note =
+                                                        item["note"].as_str().unwrap_or("").trim();
+                                                    if key == "bubbles"
+                                                        && note.is_empty()
+                                                        && ![
+                                                            "retranslate_requested",
+                                                            "flagged",
+                                                            "problem",
+                                                            "needs_review",
+                                                        ]
+                                                        .iter()
+                                                        .any(|k| item[*k] == true)
+                                                    {
+                                                        continue;
+                                                    }
+                                                    let label = if note.is_empty() {
+                                                        item["issue_type"]
+                                                            .as_str()
+                                                            .unwrap_or("Review bubble")
+                                                    } else {
+                                                        note
+                                                    };
+                                                    if ui
+                                                        .link(format!(
+                                                            "Page {} · {}",
+                                                            pi + 1,
+                                                            label
+                                                                .chars()
+                                                                .take(80)
+                                                                .collect::<String>()
+                                                        ))
+                                                        .clicked()
+                                                    {
+                                                        jump = Some((pi, key == "issues", i));
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                }
-                            });
-                            if let Some((pi,issue,i))=jump {
+                                });
+                            if let Some((pi, issue, i)) = jump {
                                 self.set_current_page(pi);
-                                self.canvas.selected_issue=issue.then_some(i);
-                                self.canvas.selected=(!issue).then_some((pi,i));
+                                self.canvas.selected_issue = issue.then_some(i);
+                                self.canvas.selected = (!issue).then_some((pi, i));
                             }
                         });
                     }
@@ -173,22 +213,31 @@ impl EditorApp {
             return;
         };
         ui.heading("Region review");
-        let mut kind=issue.issue_type.clone();
-        ComboBox::from_id_salt("region_kind").selected_text(&kind).show_ui(ui,|ui| {
-            for k in ["wrong_or_missing_bubble","wrong_translation","leftover_source_text",
-                "text_overflow","damaged_artwork","font_or_layout","custom"] {
-                ui.selectable_value(&mut kind,k.to_owned(),k);
-            }
-        });
-        let mut note=issue.note.clone();
-        if kind!=issue.issue_type && note.starts_with("Dialogue is missing from this balloon;") {
+        let mut kind = issue.issue_type.clone();
+        ComboBox::from_id_salt("region_kind")
+            .selected_text(&kind)
+            .show_ui(ui, |ui| {
+                for k in [
+                    "wrong_or_missing_bubble",
+                    "wrong_translation",
+                    "leftover_source_text",
+                    "text_overflow",
+                    "damaged_artwork",
+                    "font_or_layout",
+                    "custom",
+                ] {
+                    ui.selectable_value(&mut kind, k.to_owned(), k);
+                }
+            });
+        let mut note = issue.note.clone();
+        if kind != issue.issue_type && note.starts_with("Dialogue is missing from this balloon;") {
             note.clear();
         }
         ui.label("Operator comment");
-        if ui.text_edit_multiline(&mut note).changed() || kind!=issue.issue_type {
-            if let Some(state)=self.state.as_mut() {
-                state.set_issue_text(page_index,issue_index,"note",Some(note));
-                state.set_issue_type(page_index,issue_index,kind);
+        if ui.text_edit_multiline(&mut note).changed() || kind != issue.issue_type {
+            if let Some(state) = self.state.as_mut() {
+                state.set_issue_text(page_index, issue_index, "note", Some(note));
+                state.set_issue_type(page_index, issue_index, kind);
             }
             self.schedule_save();
         }
@@ -207,13 +256,10 @@ impl EditorApp {
                 bbox.x1, bbox.y1, bbox.x2, bbox.y2
             ));
             if let Some(page) = self.state.as_ref().and_then(|state| state.page(page_index)) {
-                if let Some(action) = self.region_tools.ui(
-                    ui,
-                    page_index,
-                    issue_index,
-                    bbox,
-                    &page.source_image_path,
-                ) {
+                if let Some(action) =
+                    self.region_tools
+                        .ui(ui, page_index, issue_index, bbox, &page.source_image_path)
+                {
                     match action {
                         super::region_tools::RegionAction::SaveOcr { page, issue, text } => {
                             self.record_history_before_mutation();
@@ -275,8 +321,12 @@ impl EditorApp {
         ui.separator();
 
         ui.label("Source OCR");
-        let raw = self.state.as_ref()
-            .and_then(|s| s.value["pages"][page_index]["bubbles"][bubble_index]["source_ocr"].as_str())
+        let raw = self
+            .state
+            .as_ref()
+            .and_then(|s| {
+                s.value["pages"][page_index]["bubbles"][bubble_index]["source_ocr"].as_str()
+            })
             .filter(|s| !s.trim().is_empty());
         if let Some(source_ocr) = raw.or(bubble.source_ocr.as_deref()) {
             ui.add(egui::Label::new(source_ocr).selectable(true).wrap());
@@ -319,11 +369,11 @@ impl EditorApp {
             // Keep translation QA separate from editing the text: this marker is
             // persisted on the bubble and sent back through the MCP review loop.
             ui.label("Operator comment");
-            if let Some(state)=self.state.as_mut() {
-                let item=&mut state.value["pages"][page_index]["bubbles"][bubble_index];
-                let mut note=item["note"].as_str().unwrap_or_default().to_owned();
+            if let Some(state) = self.state.as_mut() {
+                let item = &mut state.value["pages"][page_index]["bubbles"][bubble_index];
+                let mut note = item["note"].as_str().unwrap_or_default().to_owned();
                 if ui.text_edit_multiline(&mut note).changed() {
-                    item["note"]=serde_json::Value::String(note);
+                    item["note"] = serde_json::Value::String(note);
                     self.schedule_save();
                 }
             }

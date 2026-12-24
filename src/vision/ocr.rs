@@ -9,8 +9,11 @@ use crate::vision::detect::Detection;
 /// weaker detector scores while the default preserves the previous cutoff.
 fn detector_score_threshold() -> f32 {
     let sensitivity = config::runtime_var("FUKIDASHI_OCR_SENSITIVITY")
-        .ok().and_then(|s| s.parse::<f32>().ok())
-        .filter(|v| v.is_finite()).unwrap_or(0.5).clamp(0.0, 1.0);
+        .ok()
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.5)
+        .clamp(0.0, 1.0);
     detector_score_threshold_for(sensitivity)
 }
 
@@ -354,7 +357,9 @@ impl OcrEngine {
     #[cfg(feature = "onnx")]
     pub fn has_hayai_dialogue(&self, config: &Config) -> bool {
         !self.pipeline.as_ref().is_some_and(|p| p.hayai_load_failed)
-            && hayai::HayaiRecognizer::available(&config.models_dir.join("ocr/hayai-supernova-onnx"))
+            && hayai::HayaiRecognizer::available(
+                &config.models_dir.join("ocr/hayai-supernova-onnx"),
+            )
     }
 
     #[cfg(feature = "onnx")]
@@ -381,7 +386,9 @@ impl OcrEngine {
                         pipeline.hayai = Some(recognizer);
                     }
                     Err(error) => {
-                        eprintln!("ocr: Hayai Supernova unavailable; using Manga OCR Mobile ({error})");
+                        eprintln!(
+                            "ocr: Hayai Supernova unavailable; using Manga OCR Mobile ({error})"
+                        );
                         pipeline.hayai_load_failed = true;
                     }
                 }
@@ -414,11 +421,13 @@ impl OcrEngine {
             let previous = slot.replace(policy);
             let result = pipeline
                 .recognize_manga(config, lettering.unwrap_or(crop))
-                .map(|(text, confidence)| Some(DialogueReread {
-                    text,
-                    confidence,
-                    used_hayai: false,
-                }));
+                .map(|(text, confidence)| {
+                    Some(DialogueReread {
+                        text,
+                        confidence,
+                        used_hayai: false,
+                    })
+                });
             slot.set(previous);
             result
         })
@@ -455,56 +464,112 @@ impl OcrEngine {
     /// The user's crop already supplies the region. Do not ask the balloon
     /// detector to find the same missed balloon again.
     #[cfg(feature = "onnx")]
-    pub fn recognize_selection(&mut self, config: &Config, crop: &RgbImage, path: &Path) -> Result<Vec<OcrRegion>> {
-        let bounds = Rect {x1:0., y1:0., x2:crop.width() as f32, y2:crop.height() as f32};
+    pub fn recognize_selection(
+        &mut self,
+        config: &Config,
+        crop: &RgbImage,
+        path: &Path,
+    ) -> Result<Vec<OcrRegion>> {
+        let bounds = Rect {
+            x1: 0.,
+            y1: 0.,
+            x2: crop.width() as f32,
+            y2: crop.height() as f32,
+        };
         let trimmed = crate::vision::inpaint::balloon_lettering(crop, bounds);
         let inner = trimmed.map(|r| {
-            image::imageops::crop_imm(crop, r.x1 as u32, r.y1 as u32,
-                (r.x2-r.x1) as u32, (r.y2-r.y1) as u32).to_image()
+            image::imageops::crop_imm(
+                crop,
+                r.x1 as u32,
+                r.y1 as u32,
+                (r.x2 - r.x1) as u32,
+                (r.y2 - r.y1) as u32,
+            )
+            .to_image()
         });
         let crop = inner.as_ref().unwrap_or(crop);
         let pipeline = self.pipeline.get_or_insert_with(Pipeline::default);
         pipeline.initialize_text(config)?;
-        let full = Rect {x1:0., y1:0., x2:crop.width() as f32, y2:crop.height() as f32};
+        let full = Rect {
+            x1: 0.,
+            y1: 0.,
+            x2: crop.width() as f32,
+            y2: crop.height() as f32,
+        };
         // DB can fragment an already tight crop into single glyphs. Retain
         // complete horizontal lines when blank rows clearly separate them.
-        let rows = split_dense_prose_lines(crop,full);
-        let mut boxes = if !rows.is_empty() && rows.len()<=64
-            && rows.iter().all(|r| r.x2-r.x1 > (r.y2-r.y1)*1.4) {
-            rows.into_iter().map(|mut bbox| {
-                let ink = |&x: &u32| (bbox.y1 as u32..bbox.y2 as u32)
-                    .any(|y| crop.get_pixel(x,y).0.iter().all(|&v| v<210));
-                let mut columns=(0..crop.width()).filter(ink);
-                if let Some(left)=columns.next() {
-                    let right=columns.next_back().unwrap_or(left);
-                    let pad=((bbox.y2-bbox.y1)*0.18).max(2.);
-                    bbox.x1=(left as f32-pad).max(0.);
-                    bbox.x2=(right as f32+1.+pad).min(crop.width() as f32);
-                }
-                Detection {bbox,score:1.,label:1}
-            }).collect::<Vec<_>>()
+        let rows = split_dense_prose_lines(crop, full);
+        let mut boxes = if !rows.is_empty()
+            && rows.len() <= 64
+            && rows.iter().all(|r| r.x2 - r.x1 > (r.y2 - r.y1) * 1.4)
+        {
+            rows.into_iter()
+                .map(|mut bbox| {
+                    let ink = |&x: &u32| {
+                        (bbox.y1 as u32..bbox.y2 as u32)
+                            .any(|y| crop.get_pixel(x, y).0.iter().all(|&v| v < 210))
+                    };
+                    let mut columns = (0..crop.width()).filter(ink);
+                    if let Some(left) = columns.next() {
+                        let right = columns.next_back().unwrap_or(left);
+                        let pad = ((bbox.y2 - bbox.y1) * 0.18).max(2.);
+                        bbox.x1 = (left as f32 - pad).max(0.);
+                        bbox.x2 = (right as f32 + 1. + pad).min(crop.width() as f32);
+                    }
+                    Detection {
+                        bbox,
+                        score: 1.,
+                        label: 1,
+                    }
+                })
+                .collect::<Vec<_>>()
         } else {
-            pipeline.detect_text(crop)?.into_iter()
-                .map(|(bbox,score)| Detection { bbox, score, label: 1 }).collect::<Vec<_>>()
+            pipeline
+                .detect_text(crop)?
+                .into_iter()
+                .map(|(bbox, score)| Detection {
+                    bbox,
+                    score,
+                    label: 1,
+                })
+                .collect::<Vec<_>>()
         };
         if boxes.is_empty() {
             boxes.push(Detection {
                 bbox: full,
-                label:1, score:1.,
+                label: 1,
+                score: 1.,
             });
         }
-        boxes.sort_by(|a,b|a.bbox.y1.total_cmp(&b.bbox.y1).then(a.bbox.x1.total_cmp(&b.bbox.x1)));
-        let prior = pipeline.page_route_prior(config,crop,&boxes)?;
-        boxes.into_iter().enumerate().map(|(i,d)| {
-            let mut line = pipeline.ocr_detection(config,crop,d,None,prior,path,format!("selection-{i}"))?;
-            if let Some(offset) = trimmed {
-                line.bbox.x1 += offset.x1;
-                line.bbox.x2 += offset.x1;
-                line.bbox.y1 += offset.y1;
-                line.bbox.y2 += offset.y1;
-            }
-            Ok(line)
-        }).collect()
+        boxes.sort_by(|a, b| {
+            a.bbox
+                .y1
+                .total_cmp(&b.bbox.y1)
+                .then(a.bbox.x1.total_cmp(&b.bbox.x1))
+        });
+        let prior = pipeline.page_route_prior(config, crop, &boxes)?;
+        boxes
+            .into_iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let mut line = pipeline.ocr_detection(
+                    config,
+                    crop,
+                    d,
+                    None,
+                    prior,
+                    path,
+                    format!("selection-{i}"),
+                )?;
+                if let Some(offset) = trimmed {
+                    line.bbox.x1 += offset.x1;
+                    line.bbox.x2 += offset.x1;
+                    line.bbox.y1 += offset.y1;
+                    line.bbox.y2 += offset.y1;
+                }
+                Ok(line)
+            })
+            .collect()
     }
 
     /// Run only the detector on a bounded thumbnail.  This is intentionally
@@ -845,9 +910,7 @@ impl OcrEngine {
             crate::vision::inpaint::crop_regions_from_mask(&remaining_mask, &[], 32, 96, 8)?;
         let crop_area: u64 = crops
             .iter()
-            .map(|c| {
-                ((c.x2 - c.x1).max(0.0) as u64).saturating_mul((c.y2 - c.y1).max(0.0) as u64)
-            })
+            .map(|c| ((c.x2 - c.x1).max(0.0) as u64).saturating_mul((c.y2 - c.y1).max(0.0) as u64))
             .sum();
         let page_area = (original.width() as u64).saturating_mul(original.height() as u64);
         let previous_policy = SESSION_POLICY.with(|slot| {
@@ -1721,19 +1784,27 @@ impl Pipeline {
                         (model, dict, 0)
                     } else {
                         (
-                            config.models_dir.join("ocr/ppocr-v6-onnx/PP-OCRv6_small_rec.onnx"),
-                            config.models_dir.join("ocr/ppocr-v6-onnx/PP-OCRv6_small_rec.txt"),
+                            config
+                                .models_dir
+                                .join("ocr/ppocr-v6-onnx/PP-OCRv6_small_rec.onnx"),
+                            config
+                                .models_dir
+                                .join("ocr/ppocr-v6-onnx/PP-OCRv6_small_rec.txt"),
                             18710,
                         )
                     }
-                },
+                }
                 RecognizerKind::Korean => {
                     if let Some((model, dict)) = config.custom_ctc("korean") {
                         (model, dict, 0)
                     } else {
                         (
-                            config.models_dir.join("ocr/ppocr-v5-onnx/korean_PP-OCRv5_rec_mobile_infer.onnx"),
-                            config.models_dir.join("ocr/ppocr-v5-onnx/ppocrv5_korean_dict.txt"),
+                            config
+                                .models_dir
+                                .join("ocr/ppocr-v5-onnx/korean_PP-OCRv5_rec_mobile_infer.onnx"),
+                            config
+                                .models_dir
+                                .join("ocr/ppocr-v5-onnx/ppocrv5_korean_dict.txt"),
                             11947,
                         )
                     }
@@ -1743,8 +1814,12 @@ impl Pipeline {
                         (model, dict, 0)
                     } else {
                         (
-                            config.models_dir.join("ocr/ppocr-v5-onnx/latin_PP-OCRv5_rec_mobile_infer.onnx"),
-                            config.models_dir.join("ocr/ppocr-v5-onnx/ppocrv5_latin_dict.txt"),
+                            config
+                                .models_dir
+                                .join("ocr/ppocr-v5-onnx/latin_PP-OCRv5_rec_mobile_infer.onnx"),
+                            config
+                                .models_dir
+                                .join("ocr/ppocr-v5-onnx/ppocrv5_latin_dict.txt"),
                             504,
                         )
                     }
@@ -1755,22 +1830,28 @@ impl Pipeline {
                     let custom = config::runtime_var_os(config::ENV_OCR_CUSTOM_EN_MODEL).is_some();
                     if custom {
                         (model, dict, 0)
-                    } else { match (model.is_file(), dict.is_file()) {
-                        // en_PP-OCRv5_rec_mobile_infer emits 438 classes:
-                        // 436 dictionary entries plus CTC blank and space.
-                        (true, true) => (model, dict, 438),
-                        (false, false) => (
-                            config
-                                .models_dir
-                                .join("ocr/ppocr-v5-onnx/latin_PP-OCRv5_rec_mobile_infer.onnx"),
-                            config
-                                .models_dir
-                                .join("ocr/ppocr-v5-onnx/ppocrv5_latin_dict.txt"),
-                            504,
-                        ),
-                        (false, true) => return Err(FukidashiError::MissingAsset { path: model }),
-                        (true, false) => return Err(FukidashiError::MissingAsset { path: dict }),
-                    }}
+                    } else {
+                        match (model.is_file(), dict.is_file()) {
+                            // en_PP-OCRv5_rec_mobile_infer emits 438 classes:
+                            // 436 dictionary entries plus CTC blank and space.
+                            (true, true) => (model, dict, 438),
+                            (false, false) => (
+                                config
+                                    .models_dir
+                                    .join("ocr/ppocr-v5-onnx/latin_PP-OCRv5_rec_mobile_infer.onnx"),
+                                config
+                                    .models_dir
+                                    .join("ocr/ppocr-v5-onnx/ppocrv5_latin_dict.txt"),
+                                504,
+                            ),
+                            (false, true) => {
+                                return Err(FukidashiError::MissingAsset { path: model });
+                            }
+                            (true, false) => {
+                                return Err(FukidashiError::MissingAsset { path: dict });
+                            }
+                        }
+                    }
                 }
                 RecognizerKind::Manga => {
                     return Err(FukidashiError::RuntimeUnavailable(
@@ -2008,8 +2089,7 @@ impl Pipeline {
         let mut bubbles = Vec::with_capacity(bubble_detections.len());
         let mut text_lines = Vec::new();
         let mut unmatched_text = Vec::new();
-        let always_baberu =
-            config::runtime_var("FUKIDASHI_ALWAYS_BABERU").as_deref() == Ok("1");
+        let always_baberu = config::runtime_var("FUKIDASHI_ALWAYS_BABERU").as_deref() == Ok("1");
         let baberu_ready = Self::baberu_assets_available(config);
         for (index, bubble_detection) in bubble_detections.iter().enumerate() {
             let line_indices = &associations[index];
@@ -2487,9 +2567,11 @@ impl Pipeline {
                     for mut d in self.detect_rtdetr_tile(&crop)? {
                         // A truncated detection on an interior edge is covered
                         // by the adjacent crop or the whole-page pass.
-                        if (x > 0 && d.bbox.x1 <= 2.) || (y > 0 && d.bbox.y1 <= 2.)
-                            || (x+w < image.width() && d.bbox.x2 >= w as f32-2.)
-                            || (y+h < image.height() && d.bbox.y2 >= h as f32-2.) {
+                        if (x > 0 && d.bbox.x1 <= 2.)
+                            || (y > 0 && d.bbox.y1 <= 2.)
+                            || (x + w < image.width() && d.bbox.x2 >= w as f32 - 2.)
+                            || (y + h < image.height() && d.bbox.y2 >= h as f32 - 2.)
+                        {
                             continue;
                         }
                         d.bbox.x1 += x as f32;
@@ -2498,11 +2580,15 @@ impl Pipeline {
                         d.bbox.y2 += y as f32;
                         all.push(d);
                     }
-                    if x + w == image.width() { break; }
-                    x = (x + step).min(image.width()-TILE);
+                    if x + w == image.width() {
+                        break;
+                    }
+                    x = (x + step).min(image.width() - TILE);
                 }
-                if y + h == image.height() { break; }
-                y = (y + step).min(image.height()-TILE);
+                if y + h == image.height() {
+                    break;
+                }
+                y = (y + step).min(image.height() - TILE);
             }
             return dedup_detections(all);
         }
@@ -3640,20 +3726,28 @@ fn dominant_script(
 #[cfg(feature = "onnx")]
 pub fn validate_ctc_import(config: &Config, model: &Path, dictionary: &Path) -> Result<()> {
     ensure_runtime(config)?;
-    let chars: Vec<String> = fs::read_to_string(dictionary)?.lines().map(str::to_owned).collect();
+    let chars: Vec<String> = fs::read_to_string(dictionary)?
+        .lines()
+        .map(str::to_owned)
+        .collect();
     if chars.is_empty() || chars.iter().any(String::is_empty) {
-        return Err(FukidashiError::InvalidInput("Expected a non-empty UTF-8 dictionary with one entry per line".into()));
+        return Err(FukidashiError::InvalidInput(
+            "Expected a non-empty UTF-8 dictionary with one entry per line".into(),
+        ));
     }
-    let mut graph = session(config,model)?;
+    let mut graph = session(config, model)?;
     // Exercise the same dynamic-width input and decoder as normal recognition.
     for width in [96, 320] {
-        let sample = RgbImage::from_pixel(width,48,image::Rgb([255;3]));
-        let (data,h,w) = pp_tensor(&sample)?;
-        let input = ort::value::Tensor::from_array((vec![1_i64,3,h as i64,w as i64],data)).map_err(ort_error)?;
+        let sample = RgbImage::from_pixel(width, 48, image::Rgb([255; 3]));
+        let (data, h, w) = pp_tensor(&sample)?;
+        let input = ort::value::Tensor::from_array((vec![1_i64, 3, h as i64, w as i64], data))
+            .map_err(ort_error)?;
         let output = graph.run(ort::inputs![input]).map_err(ort_error)?;
         let a = output[0].try_extract_array::<f32>().map_err(ort_error)?;
-        let logits = a.as_slice().ok_or_else(|| FukidashiError::TensorContract("Non-contiguous CTC output".into()))?;
-        decode_ctc(logits,a.shape(),&chars)?;
+        let logits = a
+            .as_slice()
+            .ok_or_else(|| FukidashiError::TensorContract("Non-contiguous CTC output".into()))?;
+        decode_ctc(logits, a.shape(), &chars)?;
     }
     Ok(())
 }
@@ -4082,7 +4176,12 @@ fn has_ocr_glitch(text: &str) -> bool {
     // Repeated multi-word clause back-to-back (e.g. "DAMN, WHAT A PRETTY PUSSY. DAMN, WHAT A PRETTY PUSSY.")
     let words: Vec<String> = trimmed
         .split_whitespace()
-        .map(|w| w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>())
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        })
         .filter(|w| !w.is_empty())
         .collect();
     for span in 3..=(words.len() / 2).min(10) {
@@ -4101,7 +4200,12 @@ fn needs_baberu_second_read(text: &str, rec_conf: f32, source_language: &str) ->
         let code = c as u32;
         matches!(code, 0x3040..=0x30FF | 0x3400..=0x9FFF | 0xAC00..=0xD7AF)
     });
-    if has_cjk || matches!(source_language, "ja" | "zh-hans" | "zh-hant" | "ko" | "mixed") {
+    if has_cjk
+        || matches!(
+            source_language,
+            "ja" | "zh-hans" | "zh-hant" | "ko" | "mixed"
+        )
+    {
         return true;
     }
     if rec_conf < 0.88 {
@@ -4115,7 +4219,8 @@ fn needs_baberu_second_read(text: &str, rec_conf: f32, source_language: &str) ->
 
 #[cfg(feature = "onnx")]
 fn reusable_baberu_read(text: &str, confidence: f32, score: f32) -> bool {
-    score >= 0.85 && confidence >= 0.985 * score
+    score >= 0.85
+        && confidence >= 0.985 * score
         && (1..=20).contains(&text.trim().chars().count())
         && !text.contains(['\n', '\r'])
         && !text.chars().any(char::is_numeric)
@@ -4143,14 +4248,11 @@ fn is_dialogue_like_cjk_ocr(region: &OcrRegion, page_width: u32, page_height: u3
         .filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c))
         .count();
     let cjk_total = hiragana_count + kanji_count;
-    let has_dialogue_punct = text
-        .chars()
-        .any(|c| "！？!?…。「」『』、".contains(c));
+    let has_dialogue_punct = text.chars().any(|c| "！？!?…。「」『』、".contains(c));
     // Pure katakana SFX have hiragana_count == 0 and kanji_count == 0.
     // Require grammatical hiragana + either kanji or dialogue punctuation.
     hiragana_count >= 2 && cjk_total >= 5 && (kanji_count >= 1 || has_dialogue_punct)
 }
-
 
 fn sort_regions(bubbles: &mut [OcrRegion]) {
     let han_order = bubbles.iter().all(|b| {
@@ -4172,9 +4274,11 @@ fn sort_regions(bubbles: &mut [OcrRegion]) {
             .then_with(|| a.id.cmp(&b.id))
     });
     // Group columns using a fixed anchor to keep ordering transitive.
-    if han_order && bubbles.iter().all(|b| {
-        (b.bbox.y2 - b.bbox.y1) > 1.35 * (b.bbox.x2 - b.bbox.x1).max(1.0)
-    }) {
+    if han_order
+        && bubbles
+            .iter()
+            .all(|b| (b.bbox.y2 - b.bbox.y1) > 1.35 * (b.bbox.x2 - b.bbox.x1).max(1.0))
+    {
         let mut start = 0;
         while start < bubbles.len() {
             let anchor = bubbles[start].bbox;
@@ -4183,16 +4287,21 @@ fn sort_regions(bubbles: &mut [OcrRegion]) {
                 let r = bubbles[end].bbox;
                 let overlap = (anchor.y2.min(r.y2) - anchor.y1.max(r.y1)).max(0.0);
                 let min_h = (anchor.y2 - anchor.y1).min(r.y2 - r.y1).max(1.0);
-                if overlap / min_h < 0.35 { break; }
+                if overlap / min_h < 0.35 {
+                    break;
+                }
                 end += 1;
             }
-            bubbles[start..end].sort_by(|a,b| b.bbox.x2.total_cmp(&a.bbox.x2)
-                .then_with(|| a.bbox.y1.total_cmp(&b.bbox.y1))
-                .then_with(|| a.id.cmp(&b.id)));
+            bubbles[start..end].sort_by(|a, b| {
+                b.bbox
+                    .x2
+                    .total_cmp(&a.bbox.x2)
+                    .then_with(|| a.bbox.y1.total_cmp(&b.bbox.y1))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
             start = end;
         }
     }
-
 }
 
 #[cfg(feature = "onnx")]
@@ -4474,7 +4583,8 @@ fn deduplicate_prose_regions(regions: &mut Vec<OcrRegion>) {
                 && overlap_over_smaller(region.bbox, existing.bbox) >= 0.50;
             let overlapping_text = overlap_over_smaller(region.bbox, existing.bbox) >= 0.80
                 && prose_text_has_shared_span(&normalized, &existing_normalized, 8);
-            let overlapping_prose_group = (region.recognizer == "prose-group" || existing.recognizer == "prose-group")
+            let overlapping_prose_group = (region.recognizer == "prose-group"
+                || existing.recognizer == "prose-group")
                 && overlap_over_smaller(region.bbox, existing.bbox) >= 0.65;
             let embedded_top_label =
                 embedded_top_label(&region, existing, &normalized, &existing_normalized)
@@ -4913,14 +5023,24 @@ mod tests {
             dedup_consecutive_ocr_lines(&["DAMN, PRETTY.", "DAMN, PRETTY.", "REAL GENTLY."]),
             vec!["DAMN, PRETTY.", "REAL GENTLY."]
         );
-        assert!(has_ocr_glitch("DAMN, WHAT A PRETTY PUSSY. DAMN, WHAT A PRETTY PUSSY."));
+        assert!(has_ocr_glitch(
+            "DAMN, WHAT A PRETTY PUSSY. DAMN, WHAT A PRETTY PUSSY."
+        ));
         assert!(has_ocr_glitch("いいいいいいいいいい"));
-        assert!(!has_ocr_glitch("WHAT A PATHETIC LOSER, NEEDING A GIRL TO PROTECT HIM."));
+        assert!(!has_ocr_glitch(
+            "WHAT A PATHETIC LOSER, NEEDING A GIRL TO PROTECT HIM."
+        ));
         assert!(!needs_baberu_second_read("WAIT A SECOND!", 0.94, "en"));
         assert!(needs_baberu_second_read("WAIT A SECOND!", 0.72, "en"));
         assert!(needs_baberu_second_read("90F cup, 58cm waist", 0.95, "en"));
         assert!(needs_baberu_second_read("やめてください", 0.99, "ja"));
-        for text in ["", "90F", "150CM", "one\ntwo", "This is a much longer answer."] {
+        for text in [
+            "",
+            "90F",
+            "150CM",
+            "one\ntwo",
+            "This is a much longer answer.",
+        ] {
             assert!(!reusable_baberu_read(text, 0.94, 0.95));
         }
         assert!(!reusable_baberu_read("Wait!", 0.90, 0.95));
@@ -4931,8 +5051,14 @@ mod tests {
         assert!((detector_score_threshold_for(0.0) - 0.45).abs() < 0.0001);
         assert!((detector_score_threshold_for(0.5) - 0.30).abs() < 0.0001);
         assert!((detector_score_threshold_for(1.0) - 0.15).abs() < 0.0001);
-        assert_eq!(detector_score_threshold_for(-1.0), detector_score_threshold_for(0.0));
-        assert_eq!(detector_score_threshold_for(2.0), detector_score_threshold_for(1.0));
+        assert_eq!(
+            detector_score_threshold_for(-1.0),
+            detector_score_threshold_for(0.0)
+        );
+        assert_eq!(
+            detector_score_threshold_for(2.0),
+            detector_score_threshold_for(1.0)
+        );
     }
 
     #[test]
@@ -5308,9 +5434,21 @@ mod tests {
         };
         #[cfg(feature = "onnx")]
         {
-            assert!(is_dialogue_like_cjk_ocr(&region("これは本当なの？", 0.90), 200, 200));
-            assert!(!is_dialogue_like_cjk_ocr(&region("ドキドキドキ", 0.99), 200, 200));
-            assert!(!is_dialogue_like_cjk_ocr(&region("これは本当なの？", 0.50), 200, 200));
+            assert!(is_dialogue_like_cjk_ocr(
+                &region("これは本当なの？", 0.90),
+                200,
+                200
+            ));
+            assert!(!is_dialogue_like_cjk_ocr(
+                &region("ドキドキドキ", 0.99),
+                200,
+                200
+            ));
+            assert!(!is_dialogue_like_cjk_ocr(
+                &region("これは本当なの？", 0.50),
+                200,
+                200
+            ));
         }
         assert!(is_sentence_like_latin_ocr(&region(
             "GOT CAUGHT UP IN THIS BUT",

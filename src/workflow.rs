@@ -571,7 +571,9 @@ impl Workflow {
         if manifest_path(job).is_file() || legacy_manifest_path(job).is_file() {
             self.read_lore(job)
         } else {
-            Ok(self.read_import_lore(job)?.unwrap_or_else(default_lore_value))
+            Ok(self
+                .read_import_lore(job)?
+                .unwrap_or_else(default_lore_value))
         }
     }
 
@@ -2695,8 +2697,7 @@ fn read_optional_lore_file(path: &Path) -> Result<Option<serde_json::Value>> {
     if !metadata.is_file() || is_reparse_point(&metadata) {
         bail!("lore is not a regular file: {}", path.display());
     }
-    let file = fs::File::open(path)
-        .with_context(|| format!("read lore {}", path.display()))?;
+    let file = fs::File::open(path).with_context(|| format!("read lore {}", path.display()))?;
     let value = serde_json::from_reader(std::io::BufReader::new(file))
         .with_context(|| format!("parse lore {}", path.display()))?;
     validate_lore_value(value)
@@ -2716,19 +2717,34 @@ pub fn matched_lore(lore: &serde_json::Value, text: &str) -> serde_json::Value {
             return text.contains(&name);
         }
         text.match_indices(&name).any(|(index, _)| {
-            !text[..index].chars().next_back().is_some_and(char::is_alphanumeric)
-                && !text[index + name.len()..].chars().next().is_some_and(char::is_alphanumeric)
+            !text[..index]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+                && !text[index + name.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphanumeric)
         })
     };
     let characters = lore["characters"]
-        .as_array().into_iter().flatten()
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter(|character| {
-            character["names"].as_array().into_iter().flatten()
-                .filter_map(|name| name.as_str()).any(mentions)
+            character["names"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|name| name.as_str())
+                .any(mentions)
         })
-        .take(32).collect::<Vec<_>>();
+        .take(32)
+        .collect::<Vec<_>>();
     let pronouns = lore["pronouns"]
-        .as_array().into_iter().flatten()
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter(|pronoun| {
             ["speaker", "addressee"].iter().any(|key| {
                 pronoun[*key].as_str().is_some_and(|id| {
@@ -2736,11 +2752,15 @@ pub fn matched_lore(lore: &serde_json::Value, text: &str) -> serde_json::Value {
                 })
             })
         })
-        .take(32).collect::<Vec<_>>();
+        .take(32)
+        .collect::<Vec<_>>();
     let glossary = lore["glossary"]
-        .as_array().into_iter().flatten()
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter(|entry| entry["source"].as_str().is_some_and(mentions))
-        .take(64).collect::<Vec<_>>();
+        .take(64)
+        .collect::<Vec<_>>();
     json!({"characters": characters, "pronouns": pronouns, "glossary": glossary})
 }
 
@@ -4674,16 +4694,28 @@ mod tests {
         std::fs::create_dir_all(&chapter).unwrap();
         let source = chapter.join("page.png");
         RgbaImage::from_pixel(16, 16, Rgba([255, 255, 255, 255]))
-            .save(&source).unwrap();
+            .save(&source)
+            .unwrap();
         let workflow = Workflow::new(dir.path().join("jobs")).unwrap();
         let registration = workflow.register_analysis(&source, None).unwrap();
-        assert!(workflow.series_lore_path_for_job(&registration.job_dir).is_none());
+        assert!(
+            workflow
+                .series_lore_path_for_job(&registration.job_dir)
+                .is_none()
+        );
         std::fs::write(series.join(".fuki-series"), "").unwrap();
-        let shared = workflow.series_lore_path_for_job(&registration.job_dir).unwrap();
+        let shared = workflow
+            .series_lore_path_for_job(&registration.job_dir)
+            .unwrap();
         assert_eq!(shared.extension().unwrap(), "json");
-        let saved = workflow.write_lore(&registration.job_dir, &json!({
-            "schema":1,"characters":["Lisa"],"pronouns":[],"glossary":[]
-        })).unwrap();
+        let saved = workflow
+            .write_lore(
+                &registration.job_dir,
+                &json!({
+                    "schema":1,"characters":["Lisa"],"pronouns":[],"glossary":[]
+                }),
+            )
+            .unwrap();
         assert!(shared.is_file());
         let next = series.join("chapter-2");
         std::fs::create_dir_all(&next).unwrap();
@@ -4692,7 +4724,9 @@ mod tests {
         let other = workflow.register_analysis(&page, None).unwrap();
         assert_ne!(other.job_dir, registration.job_dir);
         assert_eq!(workflow.read_lore(&other.job_dir).unwrap(), saved);
-        workflow.write_lore(&other.job_dir, &default_lore_value()).unwrap();
+        workflow
+            .write_lore(&other.job_dir, &default_lore_value())
+            .unwrap();
         assert_eq!(workflow.read_lore(&registration.job_dir).unwrap(), saved);
     }
 

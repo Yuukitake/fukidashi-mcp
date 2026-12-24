@@ -90,7 +90,12 @@ impl Drop for ServerGuard {
 fn env_disabled() -> bool {
     fukidashi_mcp::config::runtime_var("FUKIDASHI_DECISION_QA")
         .ok()
-        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+        .is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "off" | "no"
+            )
+        })
 }
 
 fn infer_temp_and_label(model_path: &Path) -> (String, f64) {
@@ -222,21 +227,57 @@ fn find_decision_model(models_dir: Option<&Path>) -> Option<(PathBuf, PathBuf)> 
     let small_vram = detect_total_vram_mib().is_some_and(|mib| mib <= 6500);
     let pairs = if small_vram {
         [
-            ("decision/intern-decision-0.8b/intern-decision-0.8b-q8_0.gguf", "decision/intern-decision-0.8b/mmproj-f16.gguf"),
-            ("decision/intern-decision-0.8b-q8_0.gguf", "decision/intern-decision-0.8b-mmproj-f16.gguf"),
-            ("intern-decision-0.8b/intern-decision-0.8b-q8_0.gguf", "intern-decision-0.8b/mmproj-f16.gguf"),
-            ("decision/intern-decision-2b/intern-decision-2b-q8_0.gguf", "decision/intern-decision-2b/mmproj-f16.gguf"),
-            ("decision/intern-decision-2b-q8_0.gguf", "decision/mmproj-f16.gguf"),
-            ("intern-decision-2b/intern-decision-2b-q8_0.gguf", "intern-decision-2b/mmproj-f16.gguf"),
+            (
+                "decision/intern-decision-0.8b/intern-decision-0.8b-q8_0.gguf",
+                "decision/intern-decision-0.8b/mmproj-f16.gguf",
+            ),
+            (
+                "decision/intern-decision-0.8b-q8_0.gguf",
+                "decision/intern-decision-0.8b-mmproj-f16.gguf",
+            ),
+            (
+                "intern-decision-0.8b/intern-decision-0.8b-q8_0.gguf",
+                "intern-decision-0.8b/mmproj-f16.gguf",
+            ),
+            (
+                "decision/intern-decision-2b/intern-decision-2b-q8_0.gguf",
+                "decision/intern-decision-2b/mmproj-f16.gguf",
+            ),
+            (
+                "decision/intern-decision-2b-q8_0.gguf",
+                "decision/mmproj-f16.gguf",
+            ),
+            (
+                "intern-decision-2b/intern-decision-2b-q8_0.gguf",
+                "intern-decision-2b/mmproj-f16.gguf",
+            ),
         ]
     } else {
         [
-            ("decision/intern-decision-2b/intern-decision-2b-q8_0.gguf", "decision/intern-decision-2b/mmproj-f16.gguf"),
-            ("decision/intern-decision-2b-q8_0.gguf", "decision/mmproj-f16.gguf"),
-            ("intern-decision-2b/intern-decision-2b-q8_0.gguf", "intern-decision-2b/mmproj-f16.gguf"),
-            ("decision/intern-decision-0.8b/intern-decision-0.8b-q8_0.gguf", "decision/intern-decision-0.8b/mmproj-f16.gguf"),
-            ("decision/intern-decision-0.8b-q8_0.gguf", "decision/intern-decision-0.8b-mmproj-f16.gguf"),
-            ("intern-decision-0.8b/intern-decision-0.8b-q8_0.gguf", "intern-decision-0.8b/mmproj-f16.gguf"),
+            (
+                "decision/intern-decision-2b/intern-decision-2b-q8_0.gguf",
+                "decision/intern-decision-2b/mmproj-f16.gguf",
+            ),
+            (
+                "decision/intern-decision-2b-q8_0.gguf",
+                "decision/mmproj-f16.gguf",
+            ),
+            (
+                "intern-decision-2b/intern-decision-2b-q8_0.gguf",
+                "intern-decision-2b/mmproj-f16.gguf",
+            ),
+            (
+                "decision/intern-decision-0.8b/intern-decision-0.8b-q8_0.gguf",
+                "decision/intern-decision-0.8b/mmproj-f16.gguf",
+            ),
+            (
+                "decision/intern-decision-0.8b-q8_0.gguf",
+                "decision/intern-decision-0.8b-mmproj-f16.gguf",
+            ),
+            (
+                "intern-decision-0.8b/intern-decision-0.8b-q8_0.gguf",
+                "intern-decision-0.8b/mmproj-f16.gguf",
+            ),
         ]
     };
     for root in roots {
@@ -352,7 +393,11 @@ pub fn score_symbol_logprobs(
     exps.into_iter().map(|(k, v)| (k, v / sum)).collect()
 }
 
-fn format_schema(field: &str, instructions: &str, options: &[(&'static str, &str)]) -> (String, HashMap<char, &'static str>) {
+fn format_schema(
+    field: &str,
+    instructions: &str,
+    options: &[(&'static str, &str)],
+) -> (String, HashMap<char, &'static str>) {
     let mut lines = vec![format!("{field}: {instructions}")];
     let mut sym_map = HashMap::new();
     for (i, &(value, desc)) in options.iter().enumerate() {
@@ -421,7 +466,11 @@ async fn ask_decision(
     Ok(probs)
 }
 
-pub(crate) async fn wait_for_health(client: &reqwest::Client, base_url: &str, child: &mut Child) -> Result<()> {
+pub(crate) async fn wait_for_health(
+    client: &reqwest::Client,
+    base_url: &str,
+    child: &mut Child,
+) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         if let Some(status) = child.try_wait()? {
@@ -438,9 +487,18 @@ pub(crate) async fn wait_for_health(client: &reqwest::Client, base_url: &str, ch
 }
 
 fn spawn_server(cfg: &ResolvedDecisionConfig, port: u16) -> Result<ServerGuard> {
-    let bin = cfg.server_bin.as_ref().context("missing llama-server path")?;
-    let model = cfg.model_path.as_ref().context("missing decision model path")?;
-    let mmproj = cfg.mmproj_path.as_ref().context("missing decision mmproj path")?;
+    let bin = cfg
+        .server_bin
+        .as_ref()
+        .context("missing llama-server path")?;
+    let model = cfg
+        .model_path
+        .as_ref()
+        .context("missing decision model path")?;
+    let mmproj = cfg
+        .mmproj_path
+        .as_ref()
+        .context("missing decision mmproj path")?;
     let mut cmd = Command::new(bin);
     cmd.arg("--model")
         .arg(model)
@@ -458,7 +516,10 @@ fn spawn_server(cfg: &ResolvedDecisionConfig, port: u16) -> Result<ServerGuard> 
         .stderr(Stdio::null());
     match cfg.backend {
         GpuBackend::Cuda => {
-            cmd.arg("--gpu-layers").arg("all").arg("--flash-attn").arg("on");
+            cmd.arg("--gpu-layers")
+                .arg("all")
+                .arg("--flash-attn")
+                .arg("on");
         }
         GpuBackend::Vulkan => {
             cmd.arg("--gpu-layers").arg("all");
@@ -540,10 +601,7 @@ pub fn run_phase3(
         (base_url, Some(guard))
     };
 
-    let page_count = project["pages"]
-        .as_array()
-        .map(Vec::len)
-        .unwrap_or(0);
+    let page_count = project["pages"].as_array().map(Vec::len).unwrap_or(0);
     let mut summary = QaSummary {
         backend: cfg.backend.as_str().to_owned(),
         model: cfg.model_label.clone(),
@@ -557,12 +615,20 @@ pub fn run_phase3(
         let clean_path = resolve_job_image(
             job,
             &project["pages"][page_index],
-            &["corrected_cleaned_image_path", "cleaned_image_path", "image_path"],
+            &[
+                "corrected_cleaned_image_path",
+                "cleaned_image_path",
+                "image_path",
+            ],
         );
         let rendered_path = resolve_job_image(
             job,
             &project["pages"][page_index],
-            &["rendered_image_path", "corrected_cleaned_image_path", "image_path"],
+            &[
+                "rendered_image_path",
+                "corrected_cleaned_image_path",
+                "image_path",
+            ],
         );
         let (Some(clean_path), Some(rendered_path)) = (clean_path, rendered_path) else {
             continue;

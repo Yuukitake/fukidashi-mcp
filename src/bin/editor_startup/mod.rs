@@ -274,9 +274,15 @@ pub(crate) fn run_with_cli(
                         .unwrap_or_else(|| "zip".to_owned());
                     match fukidashi_mcp::export::export_project(&job_dir, &format) {
                         Ok(report) => {
-                            let output_path = report["output_paths"].as_array()
-                                .map(|paths| paths.iter().filter_map(serde_json::Value::as_str)
-                                    .collect::<Vec<_>>().join("\n"))
+                            let output_path = report["output_paths"]
+                                .as_array()
+                                .map(|paths| {
+                                    paths
+                                        .iter()
+                                        .filter_map(serde_json::Value::as_str)
+                                        .collect::<Vec<_>>()
+                                        .join("\n")
+                                })
                                 .filter(|paths| !paths.is_empty())
                                 .or_else(|| report["output_path"].as_str().map(str::to_owned))
                                 .unwrap_or_else(|| "the export destination".to_owned());

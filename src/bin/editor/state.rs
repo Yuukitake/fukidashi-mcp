@@ -1027,10 +1027,20 @@ impl EditorState {
     }
 
     pub(crate) fn add_clean_annotation(&mut self, page_index: usize, bbox: Rect) -> bool {
-        if bbox.validate().is_err() { return false; }
-        let Some(page_view) = self.page(page_index) else { return false; };
-        let Ok((width,height)) = fukidashi_mcp::domain::image_dimensions_guessed(&page_view.source_image_path) else { return false; };
-        if width == 0 || height == 0 { return false; }
+        if bbox.validate().is_err() {
+            return false;
+        }
+        let Some(page_view) = self.page(page_index) else {
+            return false;
+        };
+        let Ok((width, height)) =
+            fukidashi_mcp::domain::image_dimensions_guessed(&page_view.source_image_path)
+        else {
+            return false;
+        };
+        if width == 0 || height == 0 {
+            return false;
+        }
         let annotation = serde_json::json!({
             "x": bbox.x1 / width as f32,
             "y": bbox.y1 / height as f32,
@@ -1039,15 +1049,31 @@ impl EditorState {
             "clean": true,
             "kind": "inpaint"
         });
-        let Some(page) = self.value.get_mut("pages").and_then(serde_json::Value::as_array_mut)
-            .and_then(|pages| pages.get_mut(page_index)) else { return false; };
-        let Some(object) = page.as_object_mut() else { return false; };
-        let annotations = object.entry("qa_annotations".to_owned()).or_insert_with(|| serde_json::Value::Array(Vec::new()));
-        let Some(annotations) = annotations.as_array_mut() else { return false; };
+        let Some(page) = self
+            .value
+            .get_mut("pages")
+            .and_then(serde_json::Value::as_array_mut)
+            .and_then(|pages| pages.get_mut(page_index))
+        else {
+            return false;
+        };
+        let Some(object) = page.as_object_mut() else {
+            return false;
+        };
+        let annotations = object
+            .entry("qa_annotations".to_owned())
+            .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+        let Some(annotations) = annotations.as_array_mut() else {
+            return false;
+        };
         if !annotations.iter().any(|v| {
-            v.get("clean").and_then(serde_json::Value::as_bool)==Some(true)
-                && v.get("x").and_then(serde_json::Value::as_f64).is_some_and(|x|(x-bbox.x1 as f64/width as f64).abs()<0.0001)
-                && v.get("y").and_then(serde_json::Value::as_f64).is_some_and(|y|(y-bbox.y1 as f64/height as f64).abs()<0.0001)
+            v.get("clean").and_then(serde_json::Value::as_bool) == Some(true)
+                && v.get("x")
+                    .and_then(serde_json::Value::as_f64)
+                    .is_some_and(|x| (x - bbox.x1 as f64 / width as f64).abs() < 0.0001)
+                && v.get("y")
+                    .and_then(serde_json::Value::as_f64)
+                    .is_some_and(|y| (y - bbox.y1 as f64 / height as f64).abs() < 0.0001)
         }) {
             annotations.push(annotation);
         }
