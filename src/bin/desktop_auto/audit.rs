@@ -43,14 +43,13 @@ fn inspect(b: &Value, report: &Value, clean: &RgbImage, rendered: &RgbImage) -> 
         issues.push("No rendered text bounds");
         return issues;
     };
-    if let Ok(safe) = serde_json::from_value::<Rect>(report["safe_bbox"].clone()) {
-        if ink.x1 < safe.x1 - 1.0
+    if let Ok(safe) = serde_json::from_value::<Rect>(report["safe_bbox"].clone())
+        && (ink.x1 < safe.x1 - 1.0
             || ink.y1 < safe.y1 - 1.0
             || ink.x2 > safe.x2 + 1.0
-            || ink.y2 > safe.y2 + 1.0
-        {
-            issues.push("Text extends outside the safe area");
-        }
+            || ink.y2 > safe.y2 + 1.0)
+    {
+        issues.push("Text extends outside the safe area");
     }
     // A layout can succeed even if the foreground and background are identical.
     let mut visible = 0;

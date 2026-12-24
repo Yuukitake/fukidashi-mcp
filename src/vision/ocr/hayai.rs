@@ -156,7 +156,7 @@ fn pick_token(output: &SessionOutputs<'_>) -> Result<(i64, f32)> {
         .ok_or_else(|| contract("missing decoder logits"))?
         .try_extract_tensor::<f32>()
         .map_err(ort_error)?;
-    if &**shape != [1, VOCAB_SIZE as i64] || scores.iter().any(|score| !score.is_finite()) {
+    if **shape != [1, VOCAB_SIZE as i64] || scores.iter().any(|score| !score.is_finite()) {
         return Err(contract("unexpected decoder logits"));
     }
     let (id, peak) = scores
@@ -186,8 +186,11 @@ fn load_positions(path: &Path) -> Result<Vec<f32>> {
         return Err(contract("unexpected position table layout"));
     }
     Ok(bytes[data_start..]
-        .chunks_exact(4)
-        .map(|part| f32::from_le_bytes([part[0], part[1], part[2], part[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(f32::from_le_bytes)
         .collect())
 }
 
@@ -359,10 +362,18 @@ fn interpolate_positions(positions: &[f32], rows: usize, cols: usize, padded: us
     let horizontal_weights = weights(cols);
     let vertical_weights = weights(rows);
     let mut horizontal = vec![0.0; POSITION_SIDE * cols * FEATURES];
-    for (row, input_row) in positions.chunks_exact(POSITION_SIDE * FEATURES).enumerate() {
+    for (row, input_row) in positions
+        .as_chunks::<{ POSITION_SIDE * FEATURES }>()
+        .0
+        .iter()
+        .enumerate()
+    {
         for (col, weights) in horizontal_weights.iter().enumerate() {
             let start = (row * cols + col) * FEATURES;
-            for (weight, input) in weights.iter().zip(input_row.chunks_exact(FEATURES)) {
+            for (weight, input) in weights
+                .iter()
+                .zip(input_row.as_chunks::<FEATURES>().0.iter())
+            {
                 if *weight != 0.0 {
                     for (value, source) in horizontal[start..start + FEATURES].iter_mut().zip(input)
                     {

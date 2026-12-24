@@ -181,7 +181,7 @@ pub fn try_start(
     let threads = fukidashi_mcp::config::runtime_var("FUKIDASHI_ORT_THREADS")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok())
-        .filter(|&n| n >= 1 && n <= 64);
+        .filter(|n| (1..=64).contains(n));
     let mut cmd = Command::new(&server_bin);
     cmd.arg("--model")
         .arg(&model_path)

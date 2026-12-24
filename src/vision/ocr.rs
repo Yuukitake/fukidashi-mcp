@@ -1,5 +1,4 @@
 //! Local PP-OCR inference and automatic multilingual routing.
-#[cfg(feature = "onnx")]
 use crate::config;
 #[cfg(feature = "onnx")]
 use crate::vision::detect::Detection;
@@ -7,6 +6,7 @@ use crate::vision::detect::Detection;
 /// Sensitivity is shared by the desktop and MCP pipelines. Set
 /// FUKIDASHI_OCR_SENSITIVITY to a value in [0, 1]. Higher values admit
 /// weaker detector scores while the default preserves the previous cutoff.
+#[cfg_attr(not(feature = "onnx"), allow(dead_code))]
 fn detector_score_threshold() -> f32 {
     let sensitivity = config::runtime_var("FUKIDASHI_OCR_SENSITIVITY")
         .ok()
@@ -17,6 +17,7 @@ fn detector_score_threshold() -> f32 {
     detector_score_threshold_for(sensitivity)
 }
 
+#[cfg_attr(not(feature = "onnx"), allow(dead_code))]
 fn detector_score_threshold_for(sensitivity: f32) -> f32 {
     0.45 - sensitivity.clamp(0.0, 1.0) * 0.30
 }
@@ -4254,6 +4255,7 @@ fn is_dialogue_like_cjk_ocr(region: &OcrRegion, page_width: u32, page_height: u3
     hiragana_count >= 2 && cjk_total >= 5 && (kanji_count >= 1 || has_dialogue_punct)
 }
 
+#[cfg_attr(not(feature = "onnx"), allow(dead_code))]
 fn sort_regions(bubbles: &mut [OcrRegion]) {
     let han_order = bubbles.iter().all(|b| {
         b.recognizer == RecognizerKind::Han.as_str()
@@ -4699,7 +4701,7 @@ fn bounded_edit_distance(left: &[char], right: &[char], limit: usize) -> usize {
     previous[right.len()]
 }
 
-#[cfg(feature = "onnx")]
+#[cfg_attr(not(feature = "onnx"), allow(dead_code))]
 fn has_japanese_script(text: &str) -> bool {
     text.chars().any(|ch| {
         matches!(

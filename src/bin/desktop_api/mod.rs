@@ -685,13 +685,18 @@ fn polish_manga_dialogue(target: &str, source: &str, text: &str) -> String {
     let beats = kana.len() / 3;
     if (2..=6).contains(&beats) && kana.len().is_multiple_of(3) {
         let mut voicing_errors = 0;
-        let repeats_why = kana.chunks_exact(3).enumerate().all(|(i, piece)| {
-            if piece == ['な', 'ん', 'で'] {
-                return true;
-            }
-            voicing_errors += 1;
-            piece == ['な', 'ん', 'て'] && i > 0 && i + 1 < beats && voicing_errors == 1
-        });
+        let repeats_why = kana
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .enumerate()
+            .all(|(i, piece)| {
+                if piece == &['な', 'ん', 'で'] {
+                    return true;
+                }
+                voicing_errors += 1;
+                piece == &['な', 'ん', 'て'] && i > 0 && i + 1 < beats && voicing_errors == 1
+            });
         if repeats_why {
             let lower = text.to_lowercase();
             let translated_beats = lower

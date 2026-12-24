@@ -206,6 +206,7 @@ pub fn polygon_bounds(polygon: &[[f32; 2]]) -> Option<Rect> {
 
 /// Extract a guaranteed-simple left/right scanline silhouette polygon from a
 /// binary mask (`mask_w x mask_h`) in source-image coordinates.
+#[allow(clippy::too_many_arguments)]
 pub fn extract_silhouette_polygon(
     mask: &[bool],
     mask_w: usize,

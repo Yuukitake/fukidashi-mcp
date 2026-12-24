@@ -44,7 +44,7 @@ pub fn launch(mut folder: PathBuf) -> Result<Option<PathBuf>> {
     }
     let _restore = Restore;
     execute!(stdout, EnterAlternateScreen, cursor::Hide)?;
-    let result = (|| -> Result<Option<PathBuf>> {
+    (|| -> Result<Option<PathBuf>> {
         loop {
             draw(
                 &mut stdout,
@@ -179,8 +179,7 @@ pub fn launch(mut folder: PathBuf) -> Result<Option<PathBuf>> {
                 _ => {}
             }
         }
-    })();
-    result
+    })()
 }
 
 fn active_string_mut(field: Field, settings: &mut Settings) -> &mut String {

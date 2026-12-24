@@ -4527,9 +4527,9 @@ fn lock_owner_is_dead(path: &Path) -> bool {
 }
 
 fn sha256_file(path: &Path) -> Result<String> {
-    static SHA256_CACHE: std::sync::OnceLock<
-        Mutex<std::collections::HashMap<(PathBuf, u64, std::time::SystemTime), String>>,
-    > = std::sync::OnceLock::new();
+    type Sha256CacheKey = (PathBuf, u64, std::time::SystemTime);
+    type Sha256Cache = Mutex<std::collections::HashMap<Sha256CacheKey, String>>;
+    static SHA256_CACHE: std::sync::OnceLock<Sha256Cache> = std::sync::OnceLock::new();
     let metadata = fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
     let cache_key = metadata
         .modified()

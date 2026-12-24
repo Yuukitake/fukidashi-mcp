@@ -425,7 +425,7 @@ fn try_lock_job(file: &fs::File) -> Result<()> {
                 if error.kind() == std::io::ErrorKind::WouldBlock {
                     bail!("the job is already locked by another automatic translation");
                 }
-                return Err(error.into());
+                Err(error.into())
             }
             #[cfg(not(unix))]
             Err(error.into())
@@ -1921,7 +1921,6 @@ mod tests {
                 "font_path":font, "padding":4, "min_font_size":7, "max_font_size":32
             }));
         }
-        let mut project = project;
         let result = render_page(&job, &mut project, 0, &AtomicBool::new(false)).unwrap();
         let page = &result["pages"][0];
         assert_eq!(page["desktop_auto"]["post_render_flags"], 1, "{page}");

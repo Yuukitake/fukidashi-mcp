@@ -215,7 +215,12 @@ mod tests {
         let original_bytes = fs::read(source.join("page1.png")).unwrap();
 
         let project_dir = import_folder_into(&source, &jobs).unwrap();
-        assert!(project_dir.starts_with(&jobs));
+        assert!(
+            project_dir
+                .canonicalize()
+                .unwrap()
+                .starts_with(jobs.canonicalize().unwrap())
+        );
         let project_path = project_dir.join("project.json");
         let project: Value = serde_json::from_slice(&fs::read(&project_path).unwrap()).unwrap();
         let pages = project["pages"].as_array().unwrap();

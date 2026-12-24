@@ -7,8 +7,10 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+type EventSink = Box<dyn FnMut(&Value)>;
+
 thread_local! {
-    static EVENT_SINK: std::cell::RefCell<Option<Box<dyn FnMut(&Value)>>> = const { std::cell::RefCell::new(None) };
+    static EVENT_SINK: std::cell::RefCell<Option<EventSink>> = const { std::cell::RefCell::new(None) };
 }
 
 pub fn run() -> i32 {
@@ -229,7 +231,7 @@ fn handle_input(input: &str) -> Result<Value> {
                 crate::desktop_api::PageContext::from_lore(&lore, index + 1, std::iter::empty());
             let translations = crate::desktop_api::translate_with_budgets(
                 &settings,
-                &[source.clone()],
+                std::slice::from_ref(&source),
                 &context,
                 vec![fukidashi_mcp::domain::character_budget(rect)],
                 Some(page_context),
@@ -271,8 +273,8 @@ fn handle_input(input: &str) -> Result<Value> {
 /// Event and checkpoint objects are sent to `on_event`; absent a callback,
 /// the command-line bridge continues writing newline-delimited JSON to stdout.
 #[allow(dead_code)]
-pub fn handle_json(input: &str, on_event: Option<Box<dyn FnMut(&Value)>>) -> Result<Value> {
-    struct SinkGuard(Option<Box<dyn FnMut(&Value)>>);
+pub fn handle_json(input: &str, on_event: Option<EventSink>) -> Result<Value> {
+    struct SinkGuard(Option<EventSink>);
     impl Drop for SinkGuard {
         fn drop(&mut self) {
             EVENT_SINK.with(|sink| {

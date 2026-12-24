@@ -408,6 +408,7 @@ fn format_schema(
     (lines.join("\n"), sym_map)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn ask_decision(
     client: &reqwest::Client,
     base_url: &str,
