@@ -2130,11 +2130,21 @@ fn is_development_artifact(path: &Path) -> bool {
 }
 
 fn running_under_cargo_test() -> bool {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        .and_then(|parent| parent.file_name().map(|name| name.to_owned()))
-        .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("deps"))
+    std::env::current_exe().ok().is_some_and(|exe| {
+        let components: Vec<String> = exe
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
+            .collect();
+        let parent_is =
+            |name: &str| components.len() >= 2 && components[components.len() - 2] == name;
+        if parent_is("deps") {
+            return true;
+        }
+        // Cargo 1.100+ places test executables under target/<profile>/build/<pkg>/<hash>/out/<bin>.
+        parent_is("out")
+            && components.iter().any(|c| c == "build")
+            && components.iter().any(|c| c == "target")
+    })
 }
 
 /// Re-apply correction strokes to a cleaned image and return the corrected RGB
