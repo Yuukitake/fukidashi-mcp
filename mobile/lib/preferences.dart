@@ -1450,7 +1450,7 @@ class LanguageScreen extends StatelessWidget {
   );
 }
 
-const _appVersion = '0.3.0';
+const _appVersion = '0.3.1';
 
 bool _isTrustedUpdateUri(Uri uri) {
   final host = uri.host.toLowerCase();

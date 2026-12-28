@@ -6,9 +6,9 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Rust: 2024 Edition](https://img.shields.io/badge/Rust-2024_Edition-orange.svg)](https://www.rust-lang.org/)
-[![Release: v0.3.0](https://img.shields.io/badge/Release-v0.3.0-brightgreen.svg)](#-downloads-v030)
-[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows_x64-0078D6.svg)](#-downloads-v030)
-[![Platform: Linux x86_64](https://img.shields.io/badge/Platform-Linux_x86__64-FCC624.svg)](#-downloads-v030)
+[![Release: v0.3.1](https://img.shields.io/badge/Release-v0.3.1-brightgreen.svg)](#-downloads-v031)
+[![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows_x64-0078D6.svg)](#-downloads-v031)
+[![Platform: Linux x86_64](https://img.shields.io/badge/Platform-Linux_x86__64-FCC624.svg)](#-downloads-v031)
 [![Platform: Android arm64](https://img.shields.io/badge/Platform-Android_arm64-3DDC84.svg)](#-android-mobile-app)
 [![Protocol: MCP v3.2](https://img.shields.io/badge/MCP-v3.2.0-purple.svg)](https://modelcontextprotocol.io/)
 [![100% Local Vision Core](https://img.shields.io/badge/Vision_Core-100%25_Offline-success.svg)](#-battle-tested-hardware--verified-models)
@@ -27,7 +27,7 @@
 
 <div align="center">
   <a href="#-demo-pipeline"><b>Demo</b></a> •
-  <a href="#-downloads-v030"><b>Downloads</b></a> •
+  <a href="#-downloads-v031"><b>Downloads</b></a> •
   <a href="#-verified-benchmarks-v030"><b>Benchmarks</b></a> •
   <a href="#-system-architecture"><b>Architecture</b></a> •
   <a href="#-features"><b>Features</b></a> •
@@ -121,15 +121,26 @@ Follow the fukidashi-comic-translation workflow:
 
 ---
 
-## 📦 Downloads (`v0.3.0`)
+## 📦 Downloads (`v0.3.1`)
 
 Grab prebuilt archives directly from [GitHub Releases](https://github.com/Yuukitake/fukidashi-mcp/releases) (each archive includes a matching `.sha256` checksum):
 
-| Release Asset | Targets Included | Size | SHA-256 (prefix) |
-| :--- | :--- | ---: | :--- |
-| `fukidashi-mcp-v0.3.0-windows-x86_64.zip` | `fukidashi-mcp.exe`, `fukidashi-editor.exe`, `fukidashi-desktop.exe` (CUDA), docs & font licenses | 20.3 MB | `71b87e4c…` |
-| `fukidashi-mcp-v0.3.0-linux-x86_64.tar.gz` | `fukidashi-mcp`, `fukidashi-editor`, `fukidashi-desktop`, docs & font licenses | 23.5 MB | `ead4e3ed…` |
-| `fukidashi-android-v0.3.0-arm64-v8a.apk` | Signed Android app (`0.3.0+8`) with **bundled static `libllama_server.so` arm64** (`mtmd` vision included) | 31.5 MB | `304fe663…` |
+### Standalone Desktop GUI & Mobile (end-user builds)
+
+| Release Asset | Contents |
+| :--- | :--- |
+| `fukidashi-desktop-v0.3.1-windows-x86_64.zip` | Portable Qt 6.8 GUI (`Fukidashi.exe`), `fukidashi-core.exe`, `fukidashi-editor.exe`, `ui/`, Qt6 runtime (`windeployqt` + VC++ CRT), `onnxruntime.dll` (`1.26.0`), and bundled `llama-cpp/` (Vulkan + CPU fallback) |
+| `fukidashi-desktop-v0.3.1-linux-x86_64.tar.gz` | Portable Qt 6.8 GUI (`run-fukidashi.sh` / `Fukidashi`), `fukidashi-core`, `fukidashi-editor`, `ui/`, bundled Qt6 `lib/` + `plugins/` + `qml/`, `libonnxruntime.so` (`1.26.0`), and bundled `llama-cpp/` (Vulkan + CPU fallback) |
+| `fukidashi-android-v0.3.1-arm64-v8a.apk` | Release-signed Android app (`0.3.1+9`) with **bundled static `libllama_server.so` arm64** (`mtmd` vision) and **`Gemma4-E4B-VI` / `E2B-VI`** in the model catalog |
+
+### Lean CLI / MCP Server (for AI agents & developers)
+
+| Release Asset | Contents |
+| :--- | :--- |
+| `fukidashi-mcp-v0.3.1-windows-x86_64.zip` | `fukidashi-mcp.exe`, `fukidashi-editor.exe`, `fukidashi-desktop.exe` (CLI/bridge backend), docs & font licenses |
+| `fukidashi-mcp-v0.3.1-linux-x86_64.tar.gz` | `fukidashi-mcp`, `fukidashi-editor`, `fukidashi-desktop`, docs & font licenses |
+
+> **`v0.3.1` fix:** `v0.3.0` desktop archives only shipped the Rust CLI/bridge binaries without the Qt 6.8 GUI shell, Qt runtime, ONNX Runtime, or `llama-cpp/`. `v0.3.1` splits standalone GUI (`fukidashi-desktop-*`) from lean MCP (`fukidashi-mcp-*`) and bundles all required runtimes out of the box.
 
 ---
 
@@ -190,16 +201,19 @@ Built-in `llama-server` auto-starts on Desktop, Linux, and Android (`CUDA → Vu
 
 | Rank | Model | Size | Format | Role |
 | :---: | :--- | ---: | :--- | :--- |
-| **Local #1** | **Fukidashi-MT-7B-omni** | 4.62 GB | `Q4_K_M` GGUF | Best offline slang & context quality (needs more VRAM/RAM). |
-| **Local #2** | **Fukidashi-MT-2B-VI** | 1.81 GB | `PFML3 Q4_K_M` GGUF | Fast Vietnamese/EN/JP backup (auto-runs `--no-jinja`). Works well on PC & Android. |
-| **Local #3** | **Fukidashi-MT-1.8B-VI** | 1.13 GB | `Q4_K_M` GGUF | Ultra-light Vietnamese translator for potato rigs. |
-| **Local #4** | **Fukidashi-MT-1.8B-omni** | 1.13 GB | `Q4_K_M` GGUF | Ultra-light multilingual option for low-end devices. |
+| **Local #1** | **`Fukidashi-Gemma4-E4B-VI`** | 4.94 GiB | `Q4_K_M` GGUF | Flagship offline EN/JA → VI manga & R18 (`val 0.8820`, ~3.2 GB VRAM — fits 6 GB GPUs). |
+| **Local #2** | **`Fukidashi-Gemma4-E2B-VI`** | 3.18 GiB | `Q4_K_M` GGUF | Compact phone/low-VRAM sibling (`val 1.0318`, ~1.7 GB active, `1.3–3.7s/line` CPU). |
+| **Local #3** | **Fukidashi-MT-7B-omni** | 4.62 GB | `Q4_K_M` GGUF | Legacy multilingual fallback. |
+| **Local #4** | **Fukidashi-MT-2B-VI** | 1.81 GB | `PFML3 Q4_K_M` GGUF | Ultra-compact backup (`--no-jinja`). |
+| **Local #5** | **Fukidashi-MT-1.8B-VI / omni** | 1.13 GB | `Q4_K_M` GGUF | Smallest footprint for potato rigs. |
 | **QA (Opt.)** | **Intern-Decision-2B / 0.8B** | 2.68 / 1.02 GB | `Q8_0` + `mmproj` | Optional Phase 3 visual QA auto-flagger to catch leftover text or clipping. |
 
 ### HuggingFace Model Mirrors & Notices
 
 | Pack ID | HuggingFace Repo | License / Attribution |
 | :--- | :--- | :--- |
+| `gemma4-e4b-vi` | [`Yuukitake/Fukidashi-Gemma4-E4B-VI`](https://huggingface.co/Yuukitake/Fukidashi-Gemma4-E4B-VI) (`Q4_K_M`, 4.94 GiB) | `apache-2.0` · Fine-tuned from `llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic` (`val 0.8820`) |
+| `gemma4-e2b-vi` | [`Yuukitake/Fukidashi-Gemma4-E2B-VI`](https://huggingface.co/Yuukitake/Fukidashi-Gemma4-E2B-VI) (`Q4_K_M`, 3.18 GiB) | `apache-2.0` · Fine-tuned from `llmfan46/gemma-4-E2B-it-ultra-uncensored-heretic` (`val 1.0318`) |
 | `mt-2b-vi` | [`Yuukitake/Fukidashi-MT-2B-VI`](https://huggingface.co/Yuukitake/Fukidashi-MT-2B-VI) (`PFML3`, `Q4_K_M`, 1.81 GB) | `plamo-community-license` (non-commercial OSS); see bundled `NOTICE.txt` |
 | `koharu-yolo26s-seg` | [`Yuukitake/Fukidashi-Bubble-Seg-ONNX`](https://huggingface.co/Yuukitake/Fukidashi-Bubble-Seg-ONNX) (41.7 MB) | `license: other` · Credit: `mayocream/koharu-yolo26s` & `ShadowB/Manga109-panel-balloon-text-yolov26-segmentation` |
 | `intern-decision-0.8b-q8` / `2b-q8` | `bombdefuser-124/Intern-Decision-0.8B-GGUF` & `2B-GGUF` | Optional Phase 3 visual QA auto-flaggers (`Q8_0` + `mmproj`) |

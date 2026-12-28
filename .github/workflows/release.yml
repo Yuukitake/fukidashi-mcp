@@ -4,13 +4,24 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Optional tag/release name to verify packaging (does not overwrite release unless tag push)"
+        required: false
+        default: "dev"
 
 permissions:
   contents: read
 
+env:
+  ORT_VERSION: "1.26.0"
+  LLAMA_TAG: "b13742"
+  QT_VERSION: "6.8.2"
+
 jobs:
   package:
-    name: package ${{ matrix.platform }}
+    name: package ${{ matrix.platform }} (MCP + Standalone Qt GUI)
     strategy:
       fail-fast: false
       matrix:
@@ -25,47 +36,232 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Install Linux GUI dependencies
+      - name: Install Linux GUI & packaging dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libgtk-3-dev
+          sudo apt-get install -y \
+            libx11-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb-cursor0 libxkbcommon-dev libxkbcommon-x11-0 \
+            libssl-dev libgtk-3-dev libgl1-mesa-dev libvulkan1 \
+            cmake ninja-build patchelf curl tar
 
-      - name: Build release binary
-        run: cargo build --locked --release --all-features
+      - name: Install Qt ${{ env.QT_VERSION }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          modules: qtimageformats
+          cache: true
 
-      - name: Stage Linux package
+      - name: Build Rust release binaries
+        run: cargo build --locked --release --all-features --bins
+
+      - name: Build Qt standalone desktop shell (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
-          stage="package/fukidashi-mcp"
-          mkdir -p "$stage/licenses/fonts" release-assets
-          install -m 0755 target/release/fukidashi-mcp "$stage/fukidashi-mcp"
-          install -m 0755 target/release/fukidashi-editor "$stage/fukidashi-editor"
-          install -m 0755 target/release/fukidashi-desktop "$stage/fukidashi-desktop"
-          cp README.md LICENSE NOTICE LICENSE-Comic-Translate "$stage/"
-          cp assets/fonts/ComicNeue-OFL.txt assets/fonts/PatrickHand-OFL.txt assets/fonts/README.md "$stage/licenses/fonts/"
-          archive="fukidashi-mcp-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
-          tar -C package -czf "release-assets/$archive" fukidashi-mcp
-          sha256sum "release-assets/$archive" > "release-assets/$archive.sha256"
+          cmake -S qt -B build/qt -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_RPATH='$ORIGIN/lib' \
+            -DFUKIDASHI_CORE="$PWD/target/release/fukidashi-desktop"
+          cmake --build build/qt --parallel
 
-      - name: Stage Windows package
+      - name: Build Qt standalone desktop shell (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $stage = 'package/fukidashi-mcp'
-          New-Item -ItemType Directory -Force -Path "$stage/licenses/fonts", 'release-assets' | Out-Null
-          Copy-Item 'target/release/fukidashi-mcp.exe' "$stage/fukidashi-mcp.exe"
-          Copy-Item 'target/release/fukidashi-editor.exe' "$stage/fukidashi-editor.exe"
-          Copy-Item 'target/release/fukidashi-desktop.exe' "$stage/fukidashi-desktop.exe"
-          Copy-Item README.md, LICENSE, NOTICE, LICENSE-Comic-Translate $stage
-          Copy-Item assets/fonts/ComicNeue-OFL.txt, assets/fonts/PatrickHand-OFL.txt, assets/fonts/README.md "$stage/licenses/fonts/"
-          $archive = "fukidashi-mcp-$env:GITHUB_REF_NAME-windows-x86_64.zip"
-          Compress-Archive -Path 'package/fukidashi-mcp' -DestinationPath "release-assets/$archive" -Force
-          $hash = (Get-FileHash "release-assets/$archive" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $archive" | Set-Content -NoNewline "release-assets/$archive.sha256"
+          cmake -S qt -B build/qt -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            "-DFUKIDASHI_CORE=$PWD/target/release/fukidashi-desktop.exe"
+          cmake --build build/qt --parallel
+
+      - name: Stage Linux packages (MCP + Standalone Qt GUI)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME:-dev}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.ref }}"
+          fi
+          mkdir -p release-assets
+
+          # 1. Lean MCP / CLI / egui package
+          mstage="package/fukidashi-mcp"
+          mkdir -p "$mstage/licenses/fonts"
+          install -m 0755 target/release/fukidashi-mcp "$mstage/fukidashi-mcp"
+          install -m 0755 target/release/fukidashi-editor "$mstage/fukidashi-editor"
+          install -m 0755 target/release/fukidashi-desktop "$mstage/fukidashi-desktop"
+          cp README.md README.en.md LICENSE NOTICE LICENSE-Comic-Translate "$mstage/"
+          cp assets/fonts/ComicNeue-OFL.txt assets/fonts/PatrickHand-OFL.txt assets/fonts/README.md "$mstage/licenses/fonts/"
+          marchive="fukidashi-mcp-${TAG}-linux-x86_64.tar.gz"
+          tar -C package -czf "release-assets/$marchive" fukidashi-mcp
+          (cd release-assets && sha256sum "$marchive" > "$marchive.sha256")
+
+          # 2. Full Standalone Desktop Qt GUI package
+          dstage="package-desktop/fukidashi-desktop"
+          mkdir -p "$dstage/lib" "$dstage/plugins" "$dstage/qml" "$dstage/ui" "$dstage/llama-cpp" "$dstage/licenses/fonts"
+          install -m 0755 build/qt/Fukidashi "$dstage/Fukidashi"
+          install -m 0755 build/qt/fukidashi-core "$dstage/fukidashi-core"
+          install -m 0755 target/release/fukidashi-editor "$dstage/fukidashi-editor"
+          cp -r build/qt/ui/. "$dstage/ui/"
+          cp build/qt/fukidashi.png "$dstage/fukidashi.png"
+          touch "$dstage/portable.flag"
+          cp README.md README.en.md LICENSE NOTICE LICENSE-Comic-Translate "$dstage/"
+          cp assets/fonts/ComicNeue-OFL.txt assets/fonts/PatrickHand-OFL.txt assets/fonts/README.md "$dstage/licenses/fonts/"
+
+          # Bundle Qt6 runtime libs, plugins & QML imports
+          QT_ROOT="${QT_ROOT_DIR:-${Qt6_DIR%/lib/cmake/Qt6}}"
+          cp -a "$QT_ROOT"/lib/libQt6*.so.6* "$dstage/lib/"
+          cp -a "$QT_ROOT"/lib/libicu*.so* "$dstage/lib/" 2>/dev/null || true
+          for pdir in platforms imageformats tls sqldrivers xcbglintegrations platformthemes iconengines; do
+            if [ -d "$QT_ROOT/plugins/$pdir" ]; then
+              cp -a "$QT_ROOT/plugins/$pdir" "$dstage/plugins/"
+            fi
+          done
+          for qdir in QtQuick QtQml QtCore Qt; do
+            if [ -d "$QT_ROOT/qml/$qdir" ]; then
+              cp -a "$QT_ROOT/qml/$qdir" "$dstage/qml/"
+            fi
+          done
+          patchelf --set-rpath '$ORIGIN/lib' "$dstage/Fukidashi"
+
+          cat > "$dstage/qt.conf" <<'EOF'
+          [Paths]
+          Prefix = .
+          Plugins = plugins
+          QmlImports = qml
+          Libraries = lib
+          EOF
+
+          # Bundle ONNX Runtime CPU shared library
+          mkdir -p /tmp/ort-linux
+          curl -fSL "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz" -o /tmp/ort-linux.tgz
+          tar -xzf /tmp/ort-linux.tgz -C /tmp/ort-linux
+          cp -a /tmp/ort-linux/*/lib/libonnxruntime.so* "$dstage/lib/"
+          if [ ! -e "$dstage/lib/libonnxruntime.so" ]; then
+            ort_so="$(basename "$(ls "$dstage"/lib/libonnxruntime.so.* | head -n 1)")"
+            ln -s "$ort_so" "$dstage/lib/libonnxruntime.so"
+          fi
+
+          # Bundle llama.cpp server (Vulkan + CPU fallback)
+          mkdir -p /tmp/llama-linux
+          curl -fSL "https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_TAG}/llama-${LLAMA_TAG}-bin-ubuntu-vulkan-x64.tar.gz" -o /tmp/llama-linux.tar.gz
+          tar -xzf /tmp/llama-linux.tar.gz -C /tmp/llama-linux
+          if [ -f /tmp/llama-linux/llama-server ]; then
+            cp -a /tmp/llama-linux/. "$dstage/llama-cpp/"
+          else
+            cp -a /tmp/llama-linux/*/. "$dstage/llama-cpp/"
+          fi
+          chmod +x "$dstage/llama-cpp/llama-server"
+
+          cat > "$dstage/run-fukidashi.sh" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          DIR="$(cd "$(dirname "$0")" && pwd)"
+          export LD_LIBRARY_PATH="$DIR/lib:$DIR/llama-cpp:${LD_LIBRARY_PATH:-}"
+          export QT_PLUGIN_PATH="$DIR/plugins"
+          export QML2_IMPORT_PATH="$DIR/qml"
+          export ORT_DYLIB_PATH="$DIR/lib/libonnxruntime.so"
+          exec "$DIR/Fukidashi" "$@"
+          EOF
+          chmod +x "$dstage/run-fukidashi.sh"
+
+          # Verify standalone contents
+          test -x "$dstage/Fukidashi"
+          test -x "$dstage/fukidashi-core"
+          test -x "$dstage/llama-cpp/llama-server"
+          test -f "$dstage/ui/Main.qml"
+          test -e "$dstage/lib/libonnxruntime.so"
+          "$dstage/fukidashi-core" --help >/dev/null
+          LD_LIBRARY_PATH="$dstage/llama-cpp:${LD_LIBRARY_PATH:-}" "$dstage/llama-cpp/llama-server" --version || true
+
+          darchive="fukidashi-desktop-${TAG}-linux-x86_64.tar.gz"
+          tar -C package-desktop -czf "release-assets/$darchive" fukidashi-desktop
+          (cd release-assets && sha256sum "$darchive" > "$darchive.sha256")
+          ls -lh release-assets
+
+      - name: Stage Windows packages (MCP + Standalone Qt GUI)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $TAG = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ github.event.inputs.ref }}" } else { $env:GITHUB_REF_NAME }
+          New-Item -ItemType Directory -Force -Path 'release-assets' | Out-Null
+
+          # 1. Lean MCP / CLI / egui package
+          $mstage = 'package/fukidashi-mcp'
+          New-Item -ItemType Directory -Force -Path "$mstage/licenses/fonts" | Out-Null
+          Copy-Item 'target/release/fukidashi-mcp.exe' "$mstage/fukidashi-mcp.exe"
+          Copy-Item 'target/release/fukidashi-editor.exe' "$mstage/fukidashi-editor.exe"
+          Copy-Item 'target/release/fukidashi-desktop.exe' "$mstage/fukidashi-desktop.exe"
+          Copy-Item README.md, README.en.md, LICENSE, NOTICE, LICENSE-Comic-Translate $mstage
+          Copy-Item assets/fonts/ComicNeue-OFL.txt, assets/fonts/PatrickHand-OFL.txt, assets/fonts/README.md "$mstage/licenses/fonts/"
+          $marchive = "fukidashi-mcp-$TAG-windows-x86_64.zip"
+          Compress-Archive -Path 'package/fukidashi-mcp' -DestinationPath "release-assets/$marchive" -Force
+          $hash = (Get-FileHash "release-assets/$marchive" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $marchive" | Set-Content -NoNewline "release-assets/$marchive.sha256"
+
+          # 2. Full Standalone Desktop Qt GUI package
+          $dstage = 'package-desktop/fukidashi-desktop'
+          New-Item -ItemType Directory -Force -Path "$dstage/ui", "$dstage/llama-cpp", "$dstage/licenses/fonts" | Out-Null
+          Copy-Item 'build/qt/Fukidashi.exe' "$dstage/Fukidashi.exe"
+          Copy-Item 'build/qt/fukidashi-core.exe' "$dstage/fukidashi-core.exe"
+          Copy-Item 'target/release/fukidashi-editor.exe' "$dstage/fukidashi-editor.exe"
+          Copy-Item 'build/qt/ui/*' "$dstage/ui/" -Recurse -Force
+          Copy-Item 'build/qt/fukidashi.png' "$dstage/fukidashi.png"
+          New-Item -ItemType File -Force -Path "$dstage/portable.flag" | Out-Null
+          Copy-Item README.md, README.en.md, LICENSE, NOTICE, LICENSE-Comic-Translate $dstage
+          Copy-Item assets/fonts/ComicNeue-OFL.txt, assets/fonts/PatrickHand-OFL.txt, assets/fonts/README.md "$dstage/licenses/fonts/"
+
+          # Deploy Qt6 DLLs, QML modules, imageformats (WebP), TLS, SQLite
+          windeployqt --release --qmldir qt --no-translations "$dstage/Fukidashi.exe"
+
+          # Bundle VC++ runtime DLLs so clean Windows machines can launch immediately
+          $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vsWhere) {
+            $vsPath = & $vsWhere -latest -products * -property installationPath
+            if ($vsPath) {
+              $crtDir = Get-ChildItem -Path "$vsPath\VC\Redist\MSVC" -Directory -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match 'x64\\Microsoft\.VC\d+\.CRT$' } |
+                Sort-Object FullName -Descending | Select-Object -First 1
+              if ($crtDir) {
+                Copy-Item "$($crtDir.FullName)\*.dll" $dstage -Force
+              }
+            }
+          }
+
+          # Bundle ONNX Runtime CPU DLLs
+          $ortZip = Join-Path $env:RUNNER_TEMP 'ort-win.zip'
+          $ortDir = Join-Path $env:RUNNER_TEMP 'ort-win'
+          Invoke-WebRequest -Uri "https://github.com/microsoft/onnxruntime/releases/download/v$env:ORT_VERSION/onnxruntime-win-x64-$env:ORT_VERSION.zip" -OutFile $ortZip
+          Expand-Archive -Path $ortZip -DestinationPath $ortDir -Force
+          $ortLib = Get-ChildItem -Path $ortDir -Directory | Select-Object -First 1
+          Copy-Item "$($ortLib.FullName)\lib\onnxruntime.dll" $dstage -Force
+          Copy-Item "$($ortLib.FullName)\lib\onnxruntime_providers_shared.dll" $dstage -Force -ErrorAction SilentlyContinue
+
+          # Bundle llama.cpp server (Vulkan + CPU fallback)
+          $llamaZip = Join-Path $env:RUNNER_TEMP 'llama-win.zip'
+          $llamaDir = Join-Path $env:RUNNER_TEMP 'llama-win'
+          Invoke-WebRequest -Uri "https://github.com/ggml-org/llama.cpp/releases/download/$env:LLAMA_TAG/llama-$env:LLAMA_TAG-bin-win-vulkan-x64.zip" -OutFile $llamaZip
+          Expand-Archive -Path $llamaZip -DestinationPath $llamaDir -Force
+          $llamaServer = Get-ChildItem -Path $llamaDir -Filter 'llama-server.exe' -Recurse | Select-Object -First 1
+          if (-not $llamaServer) { throw 'llama-server.exe missing in downloaded llama.cpp archive' }
+          Copy-Item "$($llamaServer.DirectoryName)\*" "$dstage/llama-cpp/" -Recurse -Force
+
+          # Verify standalone contents
+          foreach ($req in @('Fukidashi.exe', 'fukidashi-core.exe', 'onnxruntime.dll', 'ui/Main.qml', 'llama-cpp/llama-server.exe', 'portable.flag')) {
+            if (-not (Test-Path "$dstage/$req")) { throw "Missing required standalone file: $req" }
+          }
+          & "$dstage/fukidashi-core.exe" --help | Out-Null
+
+          $darchive = "fukidashi-desktop-$TAG-windows-x86_64.zip"
+          Compress-Archive -Path 'package-desktop/fukidashi-desktop' -DestinationPath "release-assets/$darchive" -Force
+          $dhash = (Get-FileHash "release-assets/$darchive" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$dhash  $darchive" | Set-Content -NoNewline "release-assets/$darchive.sha256"
+          Get-ChildItem release-assets | Format-Table Name, Length
 
       - name: Package verified Linux models
         if: runner.os == 'Linux' && vars.FUKIDASHI_PACKAGE_MODELS == '1'
@@ -76,7 +272,7 @@ jobs:
           python3 scripts/package_models.py "release-assets/$archive"
           (cd release-assets && sha256sum "$archive" > "$archive.sha256")
 
-      - name: Upload platform package
+      - name: Upload platform packages
         uses: actions/upload-artifact@v4
         with:
           name: fukidashi-mcp-${{ matrix.platform }}
@@ -86,6 +282,7 @@ jobs:
 
   android:
     name: package android-arm64-v8a
+    if: github.event_name == 'push' && vars.FUKIDASHI_CI_ANDROID == '1'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -156,7 +353,8 @@ jobs:
 
   release:
     name: publish GitHub release
-    needs: [package, android]
+    if: github.event_name == 'push'
+    needs: [package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -173,18 +371,19 @@ jobs:
         run: |
           set -euo pipefail
           test -n "${GITHUB_REF_NAME}"
+          test -f "release-assets/fukidashi-desktop-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+          test -f "release-assets/fukidashi-desktop-${GITHUB_REF_NAME}-linux-x86_64.tar.gz.sha256"
+          test -f "release-assets/fukidashi-desktop-${GITHUB_REF_NAME}-windows-x86_64.zip"
+          test -f "release-assets/fukidashi-desktop-${GITHUB_REF_NAME}-windows-x86_64.zip.sha256"
           test -f "release-assets/fukidashi-mcp-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
           test -f "release-assets/fukidashi-mcp-${GITHUB_REF_NAME}-linux-x86_64.tar.gz.sha256"
           test -f "release-assets/fukidashi-mcp-${GITHUB_REF_NAME}-windows-x86_64.zip"
           test -f "release-assets/fukidashi-mcp-${GITHUB_REF_NAME}-windows-x86_64.zip.sha256"
-          test -f "release-assets/fukidashi-android-${GITHUB_REF_NAME}-arm64-v8a.apk"
-          test -f "release-assets/fukidashi-android-${GITHUB_REF_NAME}-arm64-v8a.apk.sha256"
           if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "Release ${GITHUB_REF_NAME} already exists; keeping existing assets."
             exit 0
           fi
           gh release create "${GITHUB_REF_NAME}" release-assets/* \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "Fukidashi MCP ${GITHUB_REF_NAME}" \
+            --title "Fukidashi ${GITHUB_REF_NAME}" \
             --generate-notes
-

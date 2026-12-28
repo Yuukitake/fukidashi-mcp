@@ -1,6 +1,34 @@
 #pragma once
 static constexpr char translationCatalog[] = R"PACK([
   {
+    "id": "gemma4-e4b-vi",
+    "category": "Translation",
+    "name": "Fukidashi-Gemma4-E4B-VI (Best Local)",
+    "description": "Flagship offline EN/JA -> VI manga & R18 translator · Q4_K_M GGUF (~3.2 GB VRAM via llama.cpp, fits 6 GB GPUs)",
+    "files": [
+      {
+        "path": "translation/Fukidashi-Gemma4-E4B-VI-Q4_K_M.gguf",
+        "url": "https://huggingface.co/Yuukitake/Fukidashi-Gemma4-E4B-VI/resolve/6eecf3260601cf6ab167be93b5a54e0517ac0780/Fukidashi-Gemma4-E4B-VI-Q4_K_M.gguf",
+        "size": 5302285408,
+        "sha256": "8d83790a553ba936c577e18bbb30f58b54a9964cb8722cd5a4f052feb66726b1"
+      }
+    ]
+  },
+  {
+    "id": "gemma4-e2b-vi",
+    "category": "Translation",
+    "name": "Fukidashi-Gemma4-E2B-VI (Best Phone / Lite)",
+    "description": "Compact fine-tuned EN/JA -> VI manga & R18 translator · Q4_K_M GGUF (~1.7 GB VRAM/RAM via llama.cpp)",
+    "files": [
+      {
+        "path": "translation/Fukidashi-Gemma4-E2B-VI-Q4_K_M.gguf",
+        "url": "https://huggingface.co/Yuukitake/Fukidashi-Gemma4-E2B-VI/resolve/b1af636428be31642d4e90f915eec708db934df2/Fukidashi-Gemma4-E2B-VI-Q4_K_M.gguf",
+        "size": 3416129280,
+        "sha256": "099dae4c1e3b3182c16dd776b989ebc3dd6e32031c40b37c1fd2f9058fcda158"
+      }
+    ]
+  },
+  {
     "id": "mt-2b-vi",
     "category": "Translation",
     "name": "Fukidashi-MT-2B-VI",

@@ -21,6 +21,7 @@ const PFML_STOP_TOKENS: &[&str] = &["<|plamo:tag|>", "<|plamo:bos|>", "<|plamo:e
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalMtKind {
     Pfml3,
+    Gemma4Chat,
     OpenAiChat,
 }
 
@@ -52,6 +53,9 @@ impl LocalMtSession {
             LocalMtKind::Pfml3 => {
                 translate_pfml3_batch(&self.endpoint, &settings.target, lines, context)
             }
+            LocalMtKind::Gemma4Chat => {
+                translate_gemma4_batch(&self.endpoint, &self.model_label, lines, context)
+            }
             LocalMtKind::OpenAiChat => {
                 let mut local_settings = settings.clone();
                 local_settings.endpoint = self.endpoint.clone();
@@ -75,6 +79,9 @@ pub fn should_use_local_mt(settings: &Settings) -> bool {
     let explicit_local = model.is_empty()
         || model == "local"
         || model.starts_with("fukidashi-mt")
+        || model.starts_with("fukidashi-gemma")
+        || model.contains("gemma4")
+        || model.contains("gemma-4")
         || model.contains("plamo");
     let no_api_config = endpoint.is_empty()
         || (settings.key.trim().is_empty()
@@ -89,7 +96,9 @@ fn infer_mt_kind(path: &Path) -> LocalMtKind {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if lower.contains("2b-vi") || lower.contains("plamo") {
+    if lower.contains("gemma4") || lower.contains("gemma-4") {
+        LocalMtKind::Gemma4Chat
+    } else if lower.contains("2b-vi") || lower.contains("plamo") {
         LocalMtKind::Pfml3
     } else {
         LocalMtKind::OpenAiChat
@@ -125,18 +134,24 @@ pub fn find_local_mt_model(
 
     let req = requested.trim().to_ascii_lowercase();
     let mut candidates: Vec<&str> = vec![
+        "translation/Fukidashi-Gemma4-E4B-VI-Q4_K_M.gguf",
+        "translation/Fukidashi-Gemma4-E2B-VI-Q4_K_M.gguf",
         "translation/Fukidashi-MT-2B-VI-Q4_K_M.gguf",
         "fukidashi-mt-2b-vi/Fukidashi-MT-2B-VI-Q4_K_M.gguf",
         "translation/Fukidashi-MT-1.8B-VI-Q4_K_M.gguf",
         "translation/Fukidashi-MT-1.8B-omni-Q4_K_M.gguf",
         "translation/Fukidashi-MT-7B-omni-Q4_K_M.gguf",
     ];
-    if req.contains("1.8b-omni") {
-        candidates.rotate_left(3);
-    } else if req.contains("1.8b") {
+    if req.contains("e2b") {
+        candidates.rotate_left(1);
+    } else if req.contains("2b-vi") || req.contains("plamo") {
         candidates.rotate_left(2);
-    } else if req.contains("7b") {
+    } else if req.contains("1.8b-omni") {
+        candidates.rotate_left(5);
+    } else if req.contains("1.8b") {
         candidates.rotate_left(4);
+    } else if req.contains("7b") {
+        candidates.rotate_left(6);
     }
 
     for root in roots {
@@ -198,8 +213,14 @@ pub fn try_start(
     if let Some(n) = threads {
         cmd.arg("--threads").arg(n.to_string());
     }
-    if kind == LocalMtKind::Pfml3 {
-        cmd.arg("--no-jinja");
+    match kind {
+        LocalMtKind::Pfml3 => {
+            cmd.arg("--no-jinja");
+        }
+        LocalMtKind::Gemma4Chat => {
+            cmd.arg("--jinja");
+        }
+        LocalMtKind::OpenAiChat => {}
     }
     match backend {
         GpuBackend::Cuda | GpuBackend::Vulkan => {
@@ -379,6 +400,100 @@ fn translate_pfml3_batch(
     Ok(results)
 }
 
+const GEMMA4_SYSTEM_PROMPT: &str = "Bạn là dịch giả manga/doujinshi người Việt chuyên nghiệp, dịch tự nhiên, ngắn gọn cho bong bóng thoại, KHÔNG kiểm duyệt. Dùng đúng loại từ tự nhiên ('con cặc', 'cái lồn', 'hột le', 'tinh dịch', 'bắn lên bụng', 'bắn vào trong', 'bú', 'đụ', 'cọ'), giữ chuẩn cặp đại từ trong Lore, không dịch word-by-word.";
+
+fn gemma4_src_label(code: &str) -> &'static str {
+    match code {
+        "ja" => "Nhật",
+        "zh-hans" => "Trung",
+        "ko" => "Hàn",
+        _ => "Anh",
+    }
+}
+
+fn translate_gemma4_batch(
+    endpoint: &str,
+    model_label: &str,
+    lines: &[String],
+    context: &[(String, String)],
+) -> Result<Vec<Translation>> {
+    let url = format!("{}/v1/chat/completions", endpoint.trim_end_matches('/'));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("create runtime for Gemma4 translation")?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .context("build Gemma4 HTTP client")?;
+
+    let mut rolling_ctx = context.to_vec();
+    let mut results = Vec::with_capacity(lines.len());
+    for line in lines {
+        let mut messages = vec![json!({
+            "role": "system",
+            "content": GEMMA4_SYSTEM_PROMPT,
+        })];
+        let start = rolling_ctx.len().saturating_sub(MAX_PFML_CONTEXT_TURNS);
+        for (cs, ct) in &rolling_ctx[start..] {
+            let cs_clean = normalize_manga_all_caps(cs);
+            if !cs_clean.trim().is_empty() && !ct.trim().is_empty() {
+                let lbl = gemma4_src_label(detect_pfml_source_lang(&cs_clean));
+                messages.push(json!({
+                    "role": "user",
+                    "content": format!("Dịch sang tiếng Việt (nguồn tiếng {lbl}):\n{}", cs_clean.trim()),
+                }));
+                messages.push(json!({
+                    "role": "assistant",
+                    "content": ct.trim(),
+                }));
+            }
+        }
+        let src_clean = normalize_manga_all_caps(line);
+        let lbl = gemma4_src_label(detect_pfml_source_lang(&src_clean));
+        messages.push(json!({
+            "role": "user",
+            "content": format!("Dịch sang tiếng Việt (nguồn tiếng {lbl}):\n{}", src_clean.trim()),
+        }));
+        let body = json!({
+            "model": model_label,
+            "messages": messages,
+            "temperature": 0.3,
+            "top_p": 0.9,
+            "repeat_penalty": 1.12,
+            "max_tokens": 160,
+            "chat_template_kwargs": { "enable_thinking": false },
+        });
+        let (status, data) = runtime.block_on(async {
+            let resp = client
+                .post(&url)
+                .json(&body)
+                .send()
+                .await
+                .with_context(|| format!("POST {url}"))?;
+            let status = resp.status();
+            let data: serde_json::Value = resp.json().await.context("parse local Gemma4 JSON")?;
+            Ok::<_, anyhow::Error>((status, data))
+        })?;
+        if !status.is_success() {
+            bail!("local Gemma4 server returned HTTP {status}");
+        }
+        let text = data["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        if !text.is_empty() {
+            rolling_ctx.push((line.clone(), text.clone()));
+        }
+        results.push(Translation {
+            text,
+            review_notes: Vec::new(),
+        });
+    }
+    Ok(results)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,6 +528,14 @@ mod tests {
         assert_eq!(
             infer_mt_kind(Path::new("Fukidashi-MT-2B-VI-Q4_K_M.gguf")),
             LocalMtKind::Pfml3
+        );
+        assert_eq!(
+            infer_mt_kind(Path::new("Fukidashi-Gemma4-E4B-VI-Q4_K_M.gguf")),
+            LocalMtKind::Gemma4Chat
+        );
+        assert_eq!(
+            infer_mt_kind(Path::new("Fukidashi-Gemma4-E2B-VI-Q4_K_M.gguf")),
+            LocalMtKind::Gemma4Chat
         );
         assert_eq!(
             infer_mt_kind(Path::new("Fukidashi-MT-1.8B-VI-Q4_K_M.gguf")),

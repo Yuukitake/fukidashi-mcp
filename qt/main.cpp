@@ -223,7 +223,7 @@ private:
         QNetworkRequest req{url};
         req.setTransferTimeout(120000);
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
-        req.setRawHeader("User-Agent","Fukidashi-Desktop/0.3.0");
+        req.setRawHeader("User-Agent",("Fukidashi-Desktop/"+version).toUtf8());
         updateReply=network.get(req);
         updateReply->setReadBufferSize(1024*1024);
         connect(updateReply,&QIODevice::readyRead,this,[this]{
@@ -291,8 +291,10 @@ private:
             const QString extractDir=QDir::toNativeSeparators(updateTempDir+"/extracted");
             out << "powershell -NoProfile -ExecutionPolicy Bypass -Command \""
                 << "Expand-Archive -Path '" << QString(pkg).replace("'","''") << "' -DestinationPath '" << QString(extractDir).replace("'","''") << "' -Force; "
-                << "$src = Join-Path '" << QString(extractDir).replace("'","''") << "' 'fukidashi-mcp'; "
-                << "if (!(Test-Path $src)) { $src = '" << QString(extractDir).replace("'","''") << "' }; "
+                << "$src = '" << QString(extractDir).replace("'","''") << "'; "
+                << "$dirs = @(Get-ChildItem -LiteralPath $src -Directory); "
+                << "$files = @(Get-ChildItem -LiteralPath $src -File); "
+                << "if ($dirs.Count -eq 1 -and $files.Count -eq 0) { $src = $dirs[0].FullName }; "
                 << "Copy-Item (Join-Path $src '*') '" << QString(appDir).replace("'","''") << "' -Recurse -Force"
                 << "\"\r\n";
         } else {
@@ -536,7 +538,7 @@ public:
         keepWarm=prefs.value("keepWarm",true).toBool();
         secureStorage=vault.open(profilePath());
         modelRoot=prefs.value("modelsDir",qEnvironmentVariable("FUKIDASHI_MODELS_DIR",QDir("E:/Fukidashi/models").exists()?"E:/Fukidashi/models":storage+"/models")).toString();
-        version="0.3.0";status="Choose an image folder";
+        version="0.3.1";status="Choose an image folder";
         target=prefs.value("target","Vietnamese").toString();
         endpoint=prefs.value("endpoint","https://tokenharbor.ai/v1").toString();
         keySlot=qMax(0,prefs.value("keySlot",0).toInt());
@@ -583,6 +585,11 @@ public:
 #ifdef Q_OS_WIN
         env.insert("ORT_DYLIB_PATH",base+"/onnxruntime.dll");
         worker.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a){a->flags|=0x08000000;});
+#elif defined(Q_OS_LINUX)
+        if(QFileInfo::exists(base+"/lib/libonnxruntime.so"))
+            env.insert("ORT_DYLIB_PATH",base+"/lib/libonnxruntime.so");
+        else if(QFileInfo::exists(base+"/libonnxruntime.so"))
+            env.insert("ORT_DYLIB_PATH",base+"/libonnxruntime.so");
 #endif
         worker.setProcessEnvironment(env);
         connect(&worker,&QProcess::readyReadStandardOutput,this,&Backend::readLines);
@@ -910,7 +917,7 @@ public:
         QNetworkRequest req{QUrl("https://api.github.com/repos/Yuukitake/fukidashi-mcp/releases/latest")};
         req.setTransferTimeout(15000);
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
-        req.setRawHeader("User-Agent","Fukidashi-Desktop/0.3.0");
+        req.setRawHeader("User-Agent",("Fukidashi-Desktop/"+version).toUtf8());
         auto r=network.get(req);
         connect(r,&QNetworkReply::finished,this,[this,r]{
             r->deleteLater();
@@ -925,6 +932,7 @@ public:
             latestVersion=tag;
             const auto assets=obj["assets"].toArray();
             QJsonObject picked;
+#ifdef Q_OS_WIN
             for(const auto &v:assets){
                 const auto a=v.toObject();
                 const auto n=a["name"].toString().toLower();
@@ -934,9 +942,23 @@ public:
                 for(const auto &v:assets){
                     const auto a=v.toObject();
                     const auto n=a["name"].toString().toLower();
+                    if(n.startsWith("fukidashi-desktop-") && n.endsWith("-windows-x86_64.zip")){picked=a;break;}
+                }
+            }
+            if(picked.isEmpty()){
+                for(const auto &v:assets){
+                    const auto a=v.toObject();
+                    const auto n=a["name"].toString().toLower();
                     if(n.endsWith("-windows-x86_64.zip")){picked=a;break;}
                 }
             }
+#elif defined(Q_OS_LINUX)
+            for(const auto &v:assets){
+                const auto a=v.toObject();
+                const auto n=a["name"].toString().toLower();
+                if(n.startsWith("fukidashi-desktop-") && n.endsWith("-linux-x86_64.tar.gz")){picked=a;break;}
+            }
+#endif
             if(!picked.isEmpty()){
                 updateAssetName=picked["name"].toString();
                 updateAssetUrl=picked["browser_download_url"].toString();
@@ -953,7 +975,11 @@ public:
             if(!newer){
                 updateStatus="Up to date (v"+version+" · latest "+tag+")";
             } else if(updateAssetUrl.isEmpty()){
+#ifdef Q_OS_LINUX
+                updateStatus="New release "+tag+" found, but no Linux desktop package is attached.";
+#else
                 updateStatus="New release "+tag+" found, but no Windows package is attached.";
+#endif
             } else {
                 updateAvailable=true;
                 const QString mb=updateAssetSize>0?" ("+QString::number(updateAssetSize/1048576.0,'f',1)+" MB)":"";
@@ -972,7 +998,7 @@ public:
         QNetworkRequest req{QUrl(updateShaUrl)};
         req.setTransferTimeout(20000);
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
-        req.setRawHeader("User-Agent","Fukidashi-Desktop/0.3.0");
+        req.setRawHeader("User-Agent",("Fukidashi-Desktop/"+version).toUtf8());
         updateReply=network.get(req);
         connect(updateReply,&QNetworkReply::finished,this,[this]{
             auto r=updateReply.data();updateReply=nullptr;r->deleteLater();

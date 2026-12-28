@@ -104,7 +104,7 @@ class OcrStore : public QObject {
         QNetworkRequest req{QUrl(entry["url"].toString())};
         req.setTransferTimeout(60000);
         req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
-        req.setRawHeader("User-Agent","Fukidashi-Desktop/0.3.0");
+        req.setRawHeader("User-Agent","Fukidashi-Desktop/0.3.1");
         reply=net.get(req);
         reply->setReadBufferSize(1024*1024);
         connect(reply,&QIODevice::readyRead,this,[this]{
