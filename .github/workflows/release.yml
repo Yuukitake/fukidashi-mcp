@@ -46,10 +46,24 @@ jobs:
             libssl-dev libgtk-3-dev libgl1-mesa-dev libvulkan1 \
             cmake ninja-build patchelf curl tar
 
-      - name: Install Qt ${{ env.QT_VERSION }}
+      - name: Setup MSVC developer environment (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Qt ${{ env.QT_VERSION }} (Linux)
+        if: runner.os == 'Linux'
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
+          modules: qtimageformats
+          cache: true
+
+      - name: Install Qt ${{ env.QT_VERSION }} (Windows MSVC)
+        if: runner.os == 'Windows'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
           modules: qtimageformats
           cache: true
 
@@ -74,6 +88,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cmake -S qt -B build/qt -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_C_COMPILER=cl `
+            -DCMAKE_CXX_COMPILER=cl `
             "-DFUKIDASHI_CORE=$PWD/target/release/fukidashi-desktop.exe"
           cmake --build build/qt --parallel
 
